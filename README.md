@@ -99,8 +99,48 @@ python -m pipeline.kafka_producer
 The producer reuses the IoT simulator settings and sends JSON readings keyed
 by `container_id` to `localhost:9092`. It sends the configured number of
 readings for each container at the configured interval. The consumer prints
-each message key and its decoded JSON reading. Stop the consumer with
-`Ctrl+C`.
+each message key and its decoded JSON reading and environmental baseline
+assessment. When Snowflake credentials are configured, valid readings are
+also inserted into `ATMOSYNC_DB.RAW_DATA.SENSOR_READINGS`. Malformed JSON is
+logged and skipped; invalid readings are assessed but not written. Without the
+required Snowflake credentials, the consumer continues in Kafka-only mode and
+logs a warning. Stop the consumer with `Ctrl+C`.
+
+The consumer commits Kafka offsets after processing each message. A Snowflake
+write failure stops consumption without committing that message, allowing it
+to be retried after restart. Delivery is at-least-once: a reading may be
+inserted more than once if the Snowflake insert succeeds but Kafka offset
+commit fails.
+
+### Configure Snowflake persistence
+
+Install the project dependencies, including the official Snowflake connector:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Set the connection settings in the environment before starting the consumer.
+Use your Snowflake credentials locally; do not put passwords or keys in source
+control:
+
+```powershell
+$env:SNOWFLAKE_ACCOUNT = "YX57763"
+$env:SNOWFLAKE_USER = "<your Snowflake username>"
+$env:SNOWFLAKE_PASSWORD = "<your Snowflake password>"
+$env:SNOWFLAKE_WAREHOUSE = "ATMOSYNC_WH"
+$env:SNOWFLAKE_DATABASE = "ATMOSYNC_DB"
+$env:SNOWFLAKE_SCHEMA = "RAW_DATA"
+$env:SNOWFLAKE_ROLE = "SYSADMIN"
+python -m pipeline.kafka_consumer
+```
+
+`SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, and `SNOWFLAKE_PASSWORD` are required
+for persistence. Warehouse, database, schema, and role default to the values
+shown above. If your Snowflake account's connector identifier differs from
+`YX57763`, set `SNOWFLAKE_ACCOUNT` to the identifier accepted by the connector
+(the account URL's hostname prefix may be used, without
+`.snowflakecomputing.com`).
 
 The existing CSV generator is unchanged and can still be run separately:
 
@@ -205,7 +245,5 @@ generated, sent, and rejected totals. Stop the consumer with `Ctrl+C`.
 From the repository root:
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m pytest -v
 ```
-
-The current test suite completes with `Ran 12 tests` and `OK`.

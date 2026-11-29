@@ -8,6 +8,11 @@ from kafka import KafkaConsumer
 from kafka.errors import KafkaError
 from kafka.serializer import DefaultSerializer, JsonSerializer
 
+from pipeline.snowflake_writer import (
+    SnowflakeConfigurationError,
+    SnowflakeWriter,
+    SnowflakeWriterError,
+)
 from pipeline.spoilage_predictor import assess_spoilage_risk
 
 
@@ -42,6 +47,7 @@ def main() -> int:
             bootstrap_servers=BROKER,
             group_id=CONSUMER_GROUP,
             auto_offset_reset="earliest",
+            enable_auto_commit=False,
             key_deserializer=DefaultSerializer(),
             value_deserializer=SensorReadingJsonDeserializer(),
         )
@@ -50,6 +56,13 @@ def main() -> int:
         return 1
 
     close_failed = False
+    snowflake_failed = False
+    try:
+        snowflake_writer = SnowflakeWriter()
+    except SnowflakeConfigurationError as error:
+        logger.warning("Snowflake persistence disabled: %s", error)
+        snowflake_writer = None
+
     try:
         for message in consumer:
             if isinstance(message.value, MalformedJsonMessage):
@@ -63,6 +76,7 @@ def main() -> int:
                     message.value.raw_value,
                     message.value.error,
                 )
+                consumer.commit()
                 continue
 
             print(f"Key: {message.key}")
@@ -70,6 +84,14 @@ def main() -> int:
             assessment = assess_spoilage_risk(message.value)
             print("Environmental baseline assessment:")
             print(json.dumps(assessment, indent=2), flush=True)
+            if snowflake_writer is not None and assessment["status"] != "INVALID":
+                try:
+                    snowflake_writer.insert_reading(message.value)
+                except SnowflakeWriterError as error:
+                    logger.error("Could not persist sensor reading: %s", error)
+                    snowflake_failed = True
+                    break
+            consumer.commit()
     except KeyboardInterrupt:
         print("\nConsumer stopped.")
     except KafkaError as error:
@@ -81,8 +103,14 @@ def main() -> int:
         except KafkaError as error:
             print(f"Error closing Kafka consumer: {error}", file=sys.stderr)
             close_failed = True
+        if snowflake_writer is not None:
+            try:
+                snowflake_writer.close()
+            except SnowflakeWriterError as error:
+                logger.error("Could not close Snowflake writer: %s", error)
+                close_failed = True
 
-    return 1 if close_failed else 0
+    return 1 if close_failed or snowflake_failed else 0
 
 
 if __name__ == "__main__":

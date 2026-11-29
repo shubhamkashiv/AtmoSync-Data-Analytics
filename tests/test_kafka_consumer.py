@@ -92,6 +92,7 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         consumer.close.assert_called_once_with()
+        self.assertFalse(kafka_consumer_mock.call_args.kwargs["enable_auto_commit"])
         logger_error_mock.assert_called_once()
         logged_details = " ".join(
             str(argument) for argument in logger_error_mock.call_args.args
@@ -106,6 +107,85 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
         self.assertIn('"temperature": 5.1', printed_output)
         self.assertIn("Environmental baseline assessment:", printed_output)
         self.assertIn('"status": "NORMAL"', printed_output)
+        self.assertEqual(consumer.commit.call_count, 2)
+
+    @patch("pipeline.kafka_consumer.SnowflakeWriter")
+    @patch("pipeline.kafka_consumer.KafkaConsumer")
+    def test_persists_valid_readings_and_closes_writer(
+        self,
+        kafka_consumer_mock,
+        snowflake_writer_mock,
+    ):
+        reading = {
+            "container_id": "CONTAINER-002",
+            "timestamp": "2026-11-23T21:32:27.431",
+            "temperature": 5.1,
+            "humidity": 72.16,
+            "vibration": 0.21,
+        }
+        consumer = MagicMock()
+        consumer.__iter__.return_value = iter(
+            [
+                SimpleNamespace(
+                    topic=kafka_consumer.TOPIC,
+                    partition=2,
+                    offset=18,
+                    key="CONTAINER-002",
+                    value=reading,
+                )
+            ]
+        )
+        kafka_consumer_mock.return_value = consumer
+        writer = snowflake_writer_mock.return_value
+
+        with patch("builtins.print"):
+            result = kafka_consumer.main()
+
+        self.assertEqual(result, 0)
+        writer.insert_reading.assert_called_once_with(reading)
+        writer.close.assert_called_once_with()
+        consumer.commit.assert_called_once_with()
+        consumer.close.assert_called_once_with()
+
+    @patch("pipeline.kafka_consumer.SnowflakeWriter")
+    @patch("pipeline.kafka_consumer.KafkaConsumer")
+    def test_does_not_commit_message_when_snowflake_write_fails(
+        self,
+        kafka_consumer_mock,
+        snowflake_writer_mock,
+    ):
+        reading = {
+            "container_id": "CONTAINER-002",
+            "timestamp": "2026-11-23T21:32:27.431",
+            "temperature": 5.1,
+            "humidity": 72.16,
+            "vibration": 0.21,
+        }
+        consumer = MagicMock()
+        consumer.__iter__.return_value = iter(
+            [
+                SimpleNamespace(
+                    topic=kafka_consumer.TOPIC,
+                    partition=2,
+                    offset=18,
+                    key="CONTAINER-002",
+                    value=reading,
+                )
+            ]
+        )
+        kafka_consumer_mock.return_value = consumer
+        writer = snowflake_writer_mock.return_value
+        writer.insert_reading.side_effect = kafka_consumer.SnowflakeWriterError(
+            "Snowflake insert failed."
+        )
+
+        with patch("builtins.print"):
+            result = kafka_consumer.main()
+
+        self.assertEqual(result, 1)
+        consumer.commit.assert_not_called()
+        consumer.close.assert_called_once_with()
+        writer.close.assert_called_once_with()
 
 
 if __name__ == "__main__":
