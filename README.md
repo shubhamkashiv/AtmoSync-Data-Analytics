@@ -120,27 +120,43 @@ Install the project dependencies, including the official Snowflake connector:
 python -m pip install -r requirements.txt
 ```
 
-Set the connection settings in the environment before starting the consumer.
-Use your Snowflake credentials locally; do not put passwords or keys in source
-control:
+Create a local `.env` file from the example, then edit it with your Snowflake
+credentials. `.env` is ignored by Git and should never be committed:
 
 ```powershell
-$env:SNOWFLAKE_ACCOUNT = "YX57763"
-$env:SNOWFLAKE_USER = "<your Snowflake username>"
-$env:SNOWFLAKE_PASSWORD = "<your Snowflake password>"
+Copy-Item .env.example .env
+```
+
+Set the required values in `.env`:
+
+```dotenv
+SNOWFLAKE_ACCOUNT=<your Snowflake account identifier>
+SNOWFLAKE_USER=<your Snowflake username>
+SNOWFLAKE_PASSWORD=<your Snowflake password>
+```
+
+The account identifier should be the value accepted by the connector (the
+account URL's hostname prefix may be used, without
+`.snowflakecomputing.com`). Do not share or commit your `.env` file. Start the
+consumer from the repository root:
+
+```powershell
+python -m pipeline.kafka_consumer
+```
+
+Warehouse, database, schema, and role are optional and default to the values
+shown below. You can set them in the shell or add them to `.env`:
+
+```powershell
 $env:SNOWFLAKE_WAREHOUSE = "ATMOSYNC_WH"
 $env:SNOWFLAKE_DATABASE = "ATMOSYNC_DB"
 $env:SNOWFLAKE_SCHEMA = "RAW_DATA"
 $env:SNOWFLAKE_ROLE = "SYSADMIN"
-python -m pipeline.kafka_consumer
 ```
 
 `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, and `SNOWFLAKE_PASSWORD` are required
 for persistence. Warehouse, database, schema, and role default to the values
-shown above. If your Snowflake account's connector identifier differs from
-`YX57763`, set `SNOWFLAKE_ACCOUNT` to the identifier accepted by the connector
-(the account URL's hostname prefix may be used, without
-`.snowflakecomputing.com`).
+shown above.
 
 The existing CSV generator is unchanged and can still be run separately:
 

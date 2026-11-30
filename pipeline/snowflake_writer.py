@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import snowflake.connector
+from dotenv import load_dotenv
 
 from pipeline.data_validator import validate_sensor_reading
 
@@ -39,6 +40,7 @@ class SnowflakeConfig:
     @classmethod
     def from_env(cls):
         """Build connection settings from environment variables."""
+        load_dotenv()
         required = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD")
         missing = [name for name in required if not os.environ.get(name)]
         if missing:
