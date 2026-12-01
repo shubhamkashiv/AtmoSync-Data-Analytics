@@ -60,6 +60,58 @@ class SnowflakeWriterTests(unittest.TestCase):
         }
 
     @patch("pipeline.snowflake_writer.snowflake.connector.connect")
+    def test_health_check_runs_read_only_query(self, connect_mock):
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.cursor.return_value = cursor
+        connect_mock.return_value = connection
+        writer = SnowflakeWriter(self.config)
+
+        self.assertTrue(writer.health_check())
+
+        cursor.execute.assert_called_once_with("SELECT 1")
+        cursor.close.assert_called_once_with()
+        connect_mock.assert_called_once_with(
+            account="account",
+            user="user",
+            password="secret",
+            warehouse="ATMOSYNC_WH",
+            database="ATMOSYNC_DB",
+            schema="RAW_DATA",
+            role="SYSADMIN",
+            autocommit=True,
+        )
+        writer.close()
+
+    @patch("pipeline.snowflake_writer.snowflake.connector.connect")
+    def test_health_check_returns_false_and_discards_failed_connection(
+        self, connect_mock
+    ):
+        connection = MagicMock()
+        cursor = MagicMock()
+        cursor.execute.side_effect = RuntimeError("query failed")
+        connection.cursor.return_value = cursor
+        connect_mock.return_value = connection
+        writer = SnowflakeWriter(self.config)
+
+        self.assertFalse(writer.health_check())
+
+        cursor.execute.assert_called_once_with("SELECT 1")
+        cursor.close.assert_called_once_with()
+        connection.close.assert_called_once_with()
+        writer.close()
+
+    @patch("pipeline.snowflake_writer.snowflake.connector.connect")
+    def test_health_check_returns_false_when_connection_fails(self, connect_mock):
+        connect_mock.side_effect = RuntimeError("connection failed")
+        writer = SnowflakeWriter(self.config)
+
+        self.assertFalse(writer.health_check())
+
+        connect_mock.assert_called_once()
+        writer.close()
+
+    @patch("pipeline.snowflake_writer.snowflake.connector.connect")
     def test_inserts_parameterized_values_and_reuses_connection(self, connect_mock):
         connection = MagicMock()
         cursor = MagicMock()

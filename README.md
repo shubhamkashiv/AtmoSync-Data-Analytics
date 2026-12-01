@@ -158,6 +158,10 @@ $env:SNOWFLAKE_ROLE = "SYSADMIN"
 for persistence. Warehouse, database, schema, and role default to the values
 shown above.
 
+`SnowflakeWriter.health_check()` checks the connection with a read-only
+`SELECT 1` query and returns `True` when Snowflake responds, or `False` when
+the connection check fails. It does not modify database records.
+
 The existing CSV generator is unchanged and can still be run separately:
 
 ```powershell

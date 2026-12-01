@@ -68,6 +68,31 @@ class SnowflakeWriter:
         self._connection = None
         self._closed = False
 
+    def health_check(self):
+        """Return whether the Snowflake connection responds to a read-only query."""
+        if self._closed:
+            return False
+
+        cursor = None
+        is_healthy = False
+        try:
+            cursor = self._get_connection().cursor()
+            cursor.execute("SELECT 1")
+            is_healthy = True
+        except Exception:
+            logger.warning("Snowflake health check failed.")
+            self._discard_connection()
+        finally:
+            if cursor is not None:
+                try:
+                    cursor.close()
+                except Exception:
+                    logger.warning("Could not close the Snowflake health-check cursor.")
+                    self._discard_connection()
+                    is_healthy = False
+
+        return is_healthy
+
     def insert_reading(self, reading):
         """Validate and insert one sensor reading."""
         validation = validate_sensor_reading(reading)
@@ -84,18 +109,7 @@ class SnowflakeWriter:
 
         cursor = None
         try:
-            if self._connection is None:
-                self._connection = snowflake.connector.connect(
-                    account=self._config.account,
-                    user=self._config.user,
-                    password=self._config.password,
-                    warehouse=self._config.warehouse,
-                    database=self._config.database,
-                    schema=self._config.schema,
-                    role=self._config.role,
-                    autocommit=True,
-                )
-            cursor = self._connection.cursor()
+            cursor = self._get_connection().cursor()
             cursor.execute(
                 INSERT_SQL,
                 (
@@ -133,6 +147,20 @@ class SnowflakeWriter:
                 raise SnowflakeWriterError(
                     "Could not close the Snowflake connection."
                 ) from error
+
+    def _get_connection(self):
+        if self._connection is None:
+            self._connection = snowflake.connector.connect(
+                account=self._config.account,
+                user=self._config.user,
+                password=self._config.password,
+                warehouse=self._config.warehouse,
+                database=self._config.database,
+                schema=self._config.schema,
+                role=self._config.role,
+                autocommit=True,
+            )
+        return self._connection
 
     def _discard_connection(self):
         connection = self._connection
