@@ -10,10 +10,78 @@ from pipeline.snowflake_writer import (
     SnowflakeConfigurationError,
     SnowflakeWriter,
     SnowflakeWriterError,
+    validate_snowflake_config,
 )
 
 
 class SnowflakeConfigTests(unittest.TestCase):
+    def test_validate_config_reports_configured_without_returning_values(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_USER": "user",
+            "SNOWFLAKE_PASSWORD": "secret",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+
+        self.assertEqual(
+            result,
+            {"is_configured": True, "missing_variables": []},
+        )
+
+    def test_validate_config_reports_missing_username(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_PASSWORD": "secret",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+
+        self.assertEqual(
+            result,
+            {
+                "is_configured": False,
+                "missing_variables": ["SNOWFLAKE_USER"],
+            },
+        )
+
+    def test_validate_config_reports_missing_password(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_USER": "user",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+
+        self.assertEqual(
+            result,
+            {
+                "is_configured": False,
+                "missing_variables": ["SNOWFLAKE_PASSWORD"],
+            },
+        )
+
+    def test_validate_config_reports_multiple_missing_variables(self):
+        environment = {"SNOWFLAKE_PASSWORD": "secret"}
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+
+        self.assertEqual(
+            result,
+            {
+                "is_configured": False,
+                "missing_variables": ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER"],
+            },
+        )
+
     def test_reads_credentials_and_connection_settings_from_environment(self):
         environment = {
             "SNOWFLAKE_ACCOUNT": "account",

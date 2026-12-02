@@ -17,6 +17,23 @@ INSERT INTO ATMOSYNC_DB.RAW_DATA.SENSOR_READINGS
     (CONTAINER_ID, TIMESTAMP, TEMPERATURE, HUMIDITY, VIBRATION)
 VALUES (%s, %s, %s, %s, %s)
 """
+REQUIRED_ENV_VARS = (
+    "SNOWFLAKE_ACCOUNT",
+    "SNOWFLAKE_USER",
+    "SNOWFLAKE_PASSWORD",
+)
+
+
+def validate_snowflake_config():
+    """Return whether required Snowflake settings are present and missing names."""
+    load_dotenv()
+    missing_variables = [
+        name for name in REQUIRED_ENV_VARS if not os.environ.get(name, "").strip()
+    ]
+    return {
+        "is_configured": not missing_variables,
+        "missing_variables": missing_variables,
+    }
 
 
 class SnowflakeConfigurationError(ValueError):
@@ -41,8 +58,7 @@ class SnowflakeConfig:
     def from_env(cls):
         """Build connection settings from environment variables."""
         load_dotenv()
-        required = ("SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PASSWORD")
-        missing = [name for name in required if not os.environ.get(name)]
+        missing = [name for name in REQUIRED_ENV_VARS if not os.environ.get(name)]
         if missing:
             raise SnowflakeConfigurationError(
                 "Missing required Snowflake environment variables: "

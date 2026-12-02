@@ -158,6 +158,11 @@ $env:SNOWFLAKE_ROLE = "SYSADMIN"
 for persistence. Warehouse, database, schema, and role default to the values
 shown above.
 
+Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
+whether the required settings are configured without connecting to Snowflake.
+It returns only a configuration status and the names of any missing variables;
+it never returns credential values.
+
 `SnowflakeWriter.health_check()` checks the connection with a read-only
 `SELECT 1` query and returns `True` when Snowflake responds, or `False` when
 the connection check fails. It does not modify database records.
