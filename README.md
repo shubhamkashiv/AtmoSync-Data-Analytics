@@ -158,6 +158,33 @@ $env:SNOWFLAKE_ROLE = "SYSADMIN"
 for persistence. Warehouse, database, schema, and role default to the values
 shown above.
 
+## Sensor data quality checks
+
+`pipeline.data_quality.check_data_quality()` summarizes a batch of readings
+using the existing sensor validator (required fields, timestamp format,
+numeric values, and sensor ranges) and flags repeated `container_id` and
+`timestamp` pairs. Duplicate readings count as invalid; `validation_errors`
+contains each affected reading's zero-based index and error messages.
+
+```python
+from pipeline.data_quality import check_data_quality
+
+summary = check_data_quality([
+    {
+        "container_id": "CONTAINER-001",
+        "timestamp": "2026-11-23T21:32:27.431",
+        "temperature": 4.82,
+        "humidity": 72.16,
+        "vibration": 0.21,
+    }
+])
+print(summary)
+```
+
+The summary reports total, valid, invalid, and duplicate reading counts,
+along with validation errors. This utility does not connect to Kafka or
+Snowflake.
+
 Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
 whether the required settings are configured without connecting to Snowflake.
 It returns only a configuration status and the names of any missing variables;
