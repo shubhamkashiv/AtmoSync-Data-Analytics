@@ -24,6 +24,8 @@ Set a separate value for each password, the API key, and `SUPERSET_SECRET_KEY`. 
 
 The script validates Compose, builds missing images, waits for the database, Kafka, API, Superset, and workers to report healthy, applies repeatable view migrations, grants a read-only marts role, registers datasets, and creates or updates the five dashboards. After changing Dockerfiles, run `.\scripts\deploy.ps1 -Rebuild`. It never prints connection passwords.
 
+Superset uses the AtmoSync Analytics name, custom light and dark logos, and a matching browser icon and theme palette.
+
 Open the services at:
 
 - Superset: `http://localhost:8091`
@@ -44,6 +46,8 @@ The deployment can also register the five read-only Snowflake views:
 - `SHIPMENT_ZONE_SUMMARY`
 
 Set `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USERNAME`, `SNOWFLAKE_PASSWORD`, `SNOWFLAKE_ROLE`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`, and `SNOWFLAKE_SCHEMA` in `.env`. The example account uses the host prefix from the connection URL; leave `SNOWFLAKE_ACCOUNT` blank to skip Snowflake. The password is sent to the registration process over stdin and Superset stores the connection secret encrypted in its metadata database. No Snowflake secret belongs in this repository.
+
+Registration runs a read-only `SELECT 1 ... LIMIT 1` against every listed view before saving the Snowflake connection. A successful result includes `access_check: passed` and the view names checked; any denied view fails deployment with the connection error.
 
 The dashboard builder uses the operational marts so that the five dashboards work without relying on Snowflake data refresh timing. Snowflake views are separately available as registered datasets.
 

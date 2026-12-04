@@ -114,8 +114,10 @@ with app.app_context():
         # Check access before updating datasets or committing connection details.
         with database.get_sqla_engine(schema=schema, nullpool=True) as engine:
             with engine.connect() as conn:
+                verified_objects = []
                 for table in tables:
                     conn.execute(text(f'SELECT 1 FROM "{schema}"."{table}" LIMIT 1'))
+                    verified_objects.append(table)
 
         refresh_existing = name == "AtmoSync IoT Marts"
         for table in tables:
@@ -136,7 +138,12 @@ with app.app_context():
             if is_new or refresh_existing:
                 dataset.fetch_metadata()
 
-        return {"database": name, "datasets": tables}
+        return {
+            "database": name,
+            "datasets": tables,
+            "access_check": "passed",
+            "verified_objects": verified_objects,
+        }
 
     result = register_database(
         "AtmoSync IoT Marts", backend_uri, "public", MARTS

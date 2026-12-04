@@ -72,6 +72,42 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = f"http://localhost:{os.getenv('SUPERSET_PORT',
 ALERT_REPORTS_NOTIFICATION_DRY_RUN = True
 SQLLAB_CTAS_NO_LIMIT = False
 
+# AtmoSync product identity for the Superset navigation, browser title, and
+# browser tab. Superset 6 renders the logo through theme tokens.
+APP_NAME = "AtmoSync Analytics"
+APP_ICON = "/static/assets/images/atmosync-logo.svg"
+LOGO_TARGET_PATH = "/superset/welcome/"
+LOGO_TOOLTIP = APP_NAME
+FAVICONS = [
+    {
+        "href": "/static/assets/images/atmosync-mark.svg",
+        "type": "image/svg+xml",
+        "rel": "icon",
+    }
+]
+
+BRAND_TOKENS = {
+    "brandAppName": APP_NAME,
+    "brandLogoUrl": APP_ICON,
+    "brandLogoAlt": APP_NAME,
+    "brandLogoHref": LOGO_TARGET_PATH,
+    "brandLogoHeight": "32px",
+    "brandIconMaxWidth": 56,
+    "colorPrimary": "#3979D6",
+    "colorLink": "#3979D6",
+    "colorSuccess": "#16A36A",
+    "colorWarning": "#F2A93B",
+    "colorError": "#DC4C4C",
+}
+THEME_DEFAULT = {"token": BRAND_TOKENS.copy(), "algorithm": "default"}
+THEME_DARK = {
+    "token": {
+        **BRAND_TOKENS,
+        "brandLogoUrl": "/static/assets/images/atmosync-logo-dark.svg",
+    },
+    "algorithm": "dark",
+}
+
 FEATURE_FLAGS = {
     "ALERT_REPORTS": True,
     "DATASET_FOLDERS": True,
