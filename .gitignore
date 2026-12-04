@@ -3,3 +3,8 @@ deployment/superset/.env
 .env
 .env.*
 !.env.example
+
+# Python build/runtime artifacts
+__pycache__/
+*.py[cod]
+.venv/
