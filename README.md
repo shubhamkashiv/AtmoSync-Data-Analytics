@@ -185,6 +185,18 @@ The summary reports total, valid, invalid, and duplicate reading counts,
 along with validation errors. This utility does not connect to Kafka or
 Snowflake.
 
+Export the summary as a formatted JSON report with a generation timestamp:
+
+```python
+from pipeline.data_quality_report import export_quality_report
+
+export_quality_report(summary, "reports/data_quality.json")
+```
+
+The output directory is created if needed. If the report cannot be written,
+`QualityReportExportError` is raised with a message that does not include the
+file path or underlying filesystem details.
+
 Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
 whether the required settings are configured without connecting to Snowflake.
 It returns only a configuration status and the names of any missing variables;
