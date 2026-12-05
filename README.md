@@ -185,6 +185,18 @@ The summary reports total, valid, invalid, and duplicate reading counts,
 along with validation errors. This utility does not connect to Kafka or
 Snowflake.
 
+Build dashboard metrics from the summary without rerunning sensor validation:
+
+```python
+from pipeline.data_quality_metrics import build_quality_metrics
+
+metrics = build_quality_metrics(summary)
+print(metrics["validity_percentage"])
+```
+
+The returned metrics include reading counts, the total number of validation
+errors, and the validity percentage (rounded to two decimal places).
+
 Export the summary as a formatted JSON report with a generation timestamp:
 
 ```python
