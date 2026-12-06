@@ -209,6 +209,36 @@ The output directory is created if needed. If the report cannot be written,
 `QualityReportExportError` is raised with a message that does not include the
 file path or underlying filesystem details.
 
+## Streamlit dashboard
+
+Install the project dependencies from the repository root:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+Run the dashboard:
+
+```powershell
+python -m streamlit run dashboard/app.py
+```
+
+The **Sensor Data Quality** section reads `reports/data_quality.json`, the
+format produced by `export_quality_report()`. If the file is absent, the
+dashboard shows an empty state rather than generating sample readings or
+metrics. To populate it, run the data-quality check and exporter on real
+sensor readings:
+
+```python
+from pipeline.data_quality import check_data_quality
+from pipeline.data_quality_report import export_quality_report
+
+summary = check_data_quality(readings)
+export_quality_report(summary, "reports/data_quality.json")
+```
+
+Replace `readings` with the sensor readings from your data source.
+
 Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
 whether the required settings are configured without connecting to Snowflake.
 It returns only a configuration status and the names of any missing variables;
