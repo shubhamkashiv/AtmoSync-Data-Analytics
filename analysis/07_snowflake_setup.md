@@ -2,84 +2,60 @@
 
 ## 1. Overview
 
-Snowflake was used as the cloud data warehouse for the AtmoSync Data Analytics project. It stores the weather and shipment datasets and provides a platform for SQL-based analysis and dashboard integration.
+Snowflake was used as the cloud data warehouse for the AtmoSync Data Analytics project. It supports SQL-based analysis of weather and shipment datasets.
 
 ## 2. Database Configuration
-
-The following database and schemas were configured:
 
 | Component | Name |
 |---|---|
 | Database | ATMOSYNC_DB |
-| Raw Schema | RAW_DATA |
 | Analytics Schema | ANALYTICS |
 | Warehouse | COMPUTE_WH |
 
-## 3. Dataset Tables
+## 3. Analytical Views
 
-The following datasets were loaded into Snowflake:
-
-- WEATHER_DATA – Contains weather information for different cities.
-- SHIPMENT_DATA – Contains cold-chain shipment sensor readings and related risk information.
-
-The shipment dataset contains 14,398 records and 107 columns across 6 shipment IDs.
-
-## 4. Analytics Views
-
-Five analytical views were created and verified in the ANALYTICS schema.
+Five analytical views were created and successfully tested using the ACCOUNTADMIN role.
 
 | View Name | Purpose |
 |---|---|
-| CITY_WEATHER_SUMMARY | City-wise weather analysis |
-| COUNTRY_WEATHER_SUMMARY | Country-wise weather summary |
 | SHIPMENT_OVERVIEW | Overall shipment information |
 | SHIPMENT_RISK_SUMMARY | Shipment risk distribution |
-| SHIPMENT_ZONE_SUMMARY | Temperature analysis across sensor zones |
+| SHIPMENT_ZONE_SUMMARY | Shipment sensor-zone analysis |
+| CITY_WEATHER_SUMMARY | City-wise weather analysis |
+| COUNTRY_WEATHER_SUMMARY | Country-wise weather analysis |
 
-These views provide structured data for further analysis and dashboard development.
+## 4. Read-Only Role Verification
 
-## 5. Read-Only Role Configuration
+The role ATMOSYNC_SUPERSET_READONLY was not available to the user during the recorded validation attempt.
 
-A dedicated read-only role named `ATMOSYNC_SUPERSET_READONLY` was configured for dashboard access.
+Its availability and permissions therefore remain unverified.
 
-The role was granted:
+## 5. Superset User Verification
 
-- USAGE permission on `ATMOSYNC_DB`.
-- USAGE permission on the `ANALYTICS` schema.
-- SELECT permission on the five analytical views.
-- USAGE permission on the `COMPUTE_WH` warehouse.
+The existence and configuration of RUSHI_SUPERSET_USER have not been independently verified in the available evidence.
 
-## 6. Superset User Configuration
+The role assignment, warehouse access and permissions must be confirmed by an authorized Snowflake administrator.
 
-A dedicated Snowflake user named `RUSHI_SUPERSET_USER` was created for Apache Superset connectivity.
+## 6. Validation Results
 
-The user configuration included:
+The five analytical views returned data during testing under the ACCOUNTADMIN role.
 
-- Default role: `ATMOSYNC_SUPERSET_READONLY`
-- Default warehouse: `COMPUTE_WH`
-- Default namespace: `ATMOSYNC_DB.ANALYTICS`
-- Password authentication configured.
+Selected metrics were also compared between Python and Snowflake. The cross-validation report documents the results and a small rounding difference in China's average maximum temperature.
 
-The read-only role was granted to the Superset user to provide controlled access to analytical views.
+This validation does not establish read-only role access or successful Apache Superset connectivity.
 
-## 7. Configuration Verification
+## 7. Pending Verification
 
-The following SQL commands were used to verify the Snowflake configuration:
-
-```sql
-SELECT CURRENT_USER(), CURRENT_ROLE(), CURRENT_WAREHOUSE();
-
-SHOW USERS LIKE 'RUSHI_SUPERSET_USER';
-
-SHOW GRANTS TO USER RUSHI_SUPERSET_USER;
-
-SHOW GRANTS TO ROLE ATMOSYNC_SUPERSET_READONLY;
-
-SHOW VIEWS IN SCHEMA ATMOSYNC_DB.ANALYTICS;
-```
-
-The verification confirmed that the Superset user existed, the read-only role was assigned, the required permissions were granted, and all five analytical views were available.
+- Confirm the intended read-only role exists.
+- Verify SELECT permissions on all five analytical views.
+- Verify database, schema and warehouse access.
+- Confirm the dedicated Superset user's role and configuration.
+- Test the actual Apache Superset connection with the Data Visualization owner.
 
 ## 8. Conclusion
 
-Snowflake database configuration and access permissions were successfully set up for the AtmoSync project. The weather and shipment analytical views were created and verified. A dedicated read-only role and user were configured to support secure dashboard connectivity through Apache Superset.
+The five Snowflake analytical views were successfully tested using ACCOUNTADMIN. Selected Python-Snowflake metrics were cross-validated.
+
+Read-only role access, dedicated Superset user configuration and dashboard connectivity remain pending verification.
+
+**Status:** Analytical views tested; access configuration and Superset connectivity not yet verified.
