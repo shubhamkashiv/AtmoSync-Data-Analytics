@@ -18,16 +18,15 @@ else:
     if metrics is None:
         st.info(
             "No sensor data quality report is available. Generate a report "
-            "from real sensor readings and save it to `{}`.".format(
+            "from the existing sensor simulator and save it to `{}`.".format(
                 DEFAULT_QUALITY_REPORT.relative_to(
-                    DEFAULT_QUALITY_REPORT.parents[1]
+                    DEFAULT_QUALITY_REPORT.parents[2]
                 ).as_posix()
             )
         )
         st.markdown(
-            "Use `check_data_quality(readings)` and "
-            "`export_quality_report(summary, "
-            '"reports/data_quality.json")`. See the README for an example.'
+            "Run `python -m pipeline.generate_quality_report` from the "
+            "repository root."
         )
     else:
         columns = st.columns(5)

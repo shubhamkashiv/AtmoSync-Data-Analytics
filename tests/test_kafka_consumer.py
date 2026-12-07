@@ -48,10 +48,12 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
         )
 
     @patch("pipeline.kafka_consumer.logger.error")
+    @patch("pipeline.kafka_consumer.SnowflakeWriter")
     @patch("pipeline.kafka_consumer.KafkaConsumer")
     def test_logs_malformed_json_and_continues_to_next_message(
         self,
         kafka_consumer_mock,
+        snowflake_writer_mock,
         logger_error_mock,
     ):
         deserializer = kafka_consumer.SensorReadingJsonDeserializer()

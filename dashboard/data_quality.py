@@ -7,7 +7,10 @@ from pipeline.data_quality_metrics import build_quality_metrics
 
 
 DEFAULT_QUALITY_REPORT = (
-    Path(__file__).resolve().parents[1] / "reports" / "data_quality.json"
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "reports"
+    / "sensor_quality_report.json"
 )
 
 

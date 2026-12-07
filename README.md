@@ -154,9 +154,42 @@ $env:SNOWFLAKE_SCHEMA = "RAW_DATA"
 $env:SNOWFLAKE_ROLE = "SYSADMIN"
 ```
 
-`SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, and `SNOWFLAKE_PASSWORD` are required
-for persistence. Warehouse, database, schema, and role default to the values
-shown above.
+`SNOWFLAKE_ACCOUNT` and `SNOWFLAKE_USER` are required for persistence.
+`SNOWFLAKE_PASSWORD` is required for password authentication. Warehouse,
+database, schema, and role default to the values shown above.
+
+For external-browser authentication, set:
+
+```dotenv
+SNOWFLAKE_ACCOUNT=<your account identifier>
+SNOWFLAKE_USER=<your username>
+SNOWFLAKE_AUTHENTICATOR=externalbrowser
+```
+
+When `SNOWFLAKE_AUTHENTICATOR=externalbrowser`, `SNOWFLAKE_PASSWORD` is not
+required. The Snowflake Python Connector opens the browser authentication flow.
+For password authentication, omit `SNOWFLAKE_AUTHENTICATOR` or set it to
+`snowflake`, and provide `SNOWFLAKE_PASSWORD`.
+
+### Provision the Snowflake schema
+
+In the Snowflake web interface, open a worksheet and select the `SYSADMIN`
+role. Copy the contents of `sql/snowflake_schema.sql` into the worksheet and
+run the statements. The script creates `ATMOSYNC_DB`, `RAW_DATA`, and
+`SENSOR_READINGS` with `IF NOT EXISTS` checks so it is safe to rerun.
+
+Do not put account identifiers, usernames, passwords, or other credentials in
+the SQL file or worksheet script. Configure the application credentials only
+in the local `.env` file described above.
+
+Verify the local Snowflake configuration and connection without inserting data:
+
+```powershell
+python -m pipeline.check_snowflake_connection
+```
+
+The command prints only configuration variable names or a PASS/FAIL health-check
+result. It does not print credentials or perform sensor inserts.
 
 ## Sensor data quality checks
 
@@ -223,21 +256,29 @@ Run the dashboard:
 python -m streamlit run dashboard/app.py
 ```
 
-The **Sensor Data Quality** section reads `reports/data_quality.json`, the
-format produced by `export_quality_report()`. If the file is absent, the
-dashboard shows an empty state rather than generating sample readings or
-metrics. To populate it, run the data-quality check and exporter on real
-sensor readings:
+## Generate and view sensor data quality
 
-```python
-from pipeline.data_quality import check_data_quality
-from pipeline.data_quality_report import export_quality_report
+Generate a report from readings produced by the existing simulated sensor
+implementation:
 
-summary = check_data_quality(readings)
-export_quality_report(summary, "reports/data_quality.json")
+```powershell
+python -m pipeline.generate_quality_report
 ```
 
-Replace `readings` with the sensor readings from your data source.
+The report is written to `data/reports/sensor_quality_report.json`. It contains
+the existing validation and duplicate-reading summary fields required by the
+dashboard.
+
+Launch the dashboard:
+
+```powershell
+python -m streamlit run dashboard/app.py
+```
+
+The **Sensor Data Quality** section reads
+`data/reports/sensor_quality_report.json`. If the file is absent, the dashboard
+shows an empty state without generating simulated readings. No live hardware
+sensor or Kafka/Snowflake connection is required for this report flow.
 
 Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
 whether the required settings are configured without connecting to Snowflake.
