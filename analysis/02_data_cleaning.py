@@ -14,7 +14,7 @@ print("------------------------")
 df = df.replace("—", pd.NA)
 
 # Remove extra spaces from text columns
-for column in df.select_dtypes(include="object").columns:
+for column in df.select_dtypes(include="str").columns:
     df[column] = df[column].str.strip()
 
 # Convert date column

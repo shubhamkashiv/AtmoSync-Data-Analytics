@@ -1,6 +1,9 @@
 import duckdb
+from pathlib import Path
 
-file_path = "dataset/w60_all.parquet"
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+file_path = (BASE_DIR / "dataset" / "w60_all.parquet").as_posix()
 
 risk_analysis = duckdb.query(f"""
     SELECT
@@ -50,5 +53,5 @@ plt.xticks(rotation=0)
 plt.legend(title="Risk Level")
 plt.tight_layout()
 
-plt.savefig("analysis/shipment_risk_distribution.png")
+plt.savefig(BASE_DIR / "analysis" / "shipment_risk_distribution.png")
 plt.show()

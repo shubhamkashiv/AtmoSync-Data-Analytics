@@ -1,7 +1,10 @@
 import duckdb
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load and analyse shipment data
-file_path = "dataset/w60_all.parquet"
+file_path = (BASE_DIR / "dataset" / "w60_all.parquet").as_posix()
 
 shipment_analysis = duckdb.query(f"""
     SELECT
@@ -34,6 +37,6 @@ plt.xlabel("Shipment ID")
 plt.ylabel("Average Temperature (°C)")
 
 plt.tight_layout()
-plt.savefig("analysis/shipment_temperature_comparison.png")
+plt.savefig(BASE_DIR / "analysis" / "shipment_temperature_comparison.png")
 
 plt.show()

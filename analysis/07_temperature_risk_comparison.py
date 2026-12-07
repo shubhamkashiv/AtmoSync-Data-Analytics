@@ -2,8 +2,11 @@
 
 
 import duckdb
+from pathlib import Path
 
-file_path = r"C:\Users\shrad\OneDrive\ドキュメント\Github\AtmoSync-Data-Analytics\dataset\w60_all.parquet"
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+file_path = (BASE_DIR / "dataset" / "w60_all.parquet").as_posix()
 
 risk_temperature = duckdb.query(f"""
     SELECT
@@ -38,5 +41,5 @@ plt.xlabel("Risk Level")
 plt.ylabel("Average Temperature (°C)")
 
 plt.tight_layout()
-plt.savefig("analysis/temperature_risk_comparison.png")
+plt.savefig(BASE_DIR / "analysis" / "temperature_risk_comparison.png")
 plt.show()

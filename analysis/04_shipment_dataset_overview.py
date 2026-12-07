@@ -1,7 +1,10 @@
 import pandas as pd
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load shipment dataset
-file_path = "dataset/w60_all.parquet"
+file_path = BASE_DIR / "dataset" / "w60_all.parquet"
 df = pd.read_parquet(file_path)
 
 print("=" * 50)

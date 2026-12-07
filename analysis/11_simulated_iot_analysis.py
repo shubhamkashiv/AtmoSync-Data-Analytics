@@ -1,9 +1,12 @@
 
 import pandas as pd
 import matplotlib.pyplot as plt
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load simulated IoT dataset
-df = pd.read_csv("dataset/simulated_iot_data.csv")
+df = pd.read_csv(BASE_DIR / "dataset" / "simulated_iot_data.csv")
 
 # Calculate container-wise averages
 container_avg = df.groupby("container_id")[
@@ -18,7 +21,7 @@ plt.xlabel("Container ID")
 plt.ylabel("Temperature (°C)")
 plt.xticks(rotation=0)
 plt.tight_layout()
-plt.savefig("analysis/container_avg_temperature.png", dpi=300)
+plt.savefig(BASE_DIR / "analysis" / "container_avg_temperature.png", dpi=300)
 plt.close()
 
 # Chart 2: Average Humidity
@@ -29,7 +32,7 @@ plt.xlabel("Container ID")
 plt.ylabel("Humidity (%)")
 plt.xticks(rotation=0)
 plt.tight_layout()
-plt.savefig("analysis/container_avg_humidity.png", dpi=300)
+plt.savefig(BASE_DIR / "analysis" / "container_avg_humidity.png", dpi=300)
 plt.close()
 
 # Chart 3: Average Vibration
@@ -40,7 +43,7 @@ plt.xlabel("Container ID")
 plt.ylabel("Vibration")
 plt.xticks(rotation=0)
 plt.tight_layout()
-plt.savefig("analysis/container_avg_vibration.png", dpi=300)
+plt.savefig(BASE_DIR / "analysis" / "container_avg_vibration.png", dpi=300)
 plt.close()
 
 print("All 3 visualizations generated successfully!")

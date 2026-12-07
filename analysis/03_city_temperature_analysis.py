@@ -1,8 +1,11 @@
 import pandas as pd
 import matplotlib.pyplot as plt
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load cleaned dataset
-df = pd.read_csv("dataset/weather_data_cleaned.csv")
+df = pd.read_csv(BASE_DIR / "dataset" / "weather_data_cleaned.csv")
 
 # Calculate average temperature city-wise
 city_temperature = (
@@ -30,5 +33,5 @@ plt.ylabel("Average Temperature (°C)")
 plt.xticks(rotation=45, ha="right")
 plt.tight_layout()
 
-plt.savefig("analysis/city_wise_temperature.png")
+plt.savefig(BASE_DIR / "analysis" / "city_wise_temperature.png")
 plt.show()

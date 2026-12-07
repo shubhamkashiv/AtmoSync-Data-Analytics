@@ -1,12 +1,6 @@
-# Weather Data Analysis
+# Analysis notebooks
 
-This folder contains Jupyter Notebook files for the AtmoSync project.
+The current Data Analysis work is maintained in executable Python scripts under `analysis/`.
+No `.ipynb` notebook files are included in this repository snapshot.
 
-## Planned Analysis
-
-1. Load the weather dataset using Pandas.
-2. Check dataset shape and column information.
-3. Identify missing values and data types.
-4. Generate descriptive statistics.
-5. Explore temperature and rainfall patterns.
-6. Identify useful weather trends and insights.
+Use the root `README.md` for setup instructions and the ordered commands to run the analysis scripts. This folder is retained for future notebooks if the team later requires notebook-based deliverables.
