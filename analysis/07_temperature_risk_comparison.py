@@ -38,5 +38,5 @@ plt.xlabel("Risk Level")
 plt.ylabel("Average Temperature (°C)")
 
 plt.tight_layout()
-plt.savefig("AtmoSync-Data-Analytics/analysis/temperature_risk_comparison.png")
+plt.savefig("analysis/temperature_risk_comparison.png")
 plt.show()
