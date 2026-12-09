@@ -4,12 +4,12 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 import snowflake.connector
 from dotenv import load_dotenv
 
-from pipeline.data_validator import validate_sensor_reading
+from pipeline.data_validator import validate_sensor_event, validate_sensor_reading
 
 
 logger = logging.getLogger(__name__)
@@ -288,8 +288,13 @@ class SnowflakeWriter:
         return is_healthy
 
     def insert_reading(self, reading):
-        """Validate and insert one sensor reading."""
-        validation = validate_sensor_reading(reading)
+        """Persist a reading; canonical events use an event_id-based MERGE."""
+        has_event_id = isinstance(reading, dict) and "event_id" in reading
+        validation = (
+            validate_sensor_event(reading)
+            if has_event_id
+            else validate_sensor_reading(reading)
+        )
         if not validation["is_valid"]:
             raise SnowflakeWriterError(
                 "Invalid sensor reading: " + "; ".join(validation["errors"])
@@ -299,27 +304,60 @@ class SnowflakeWriter:
 
         timestamp = datetime.fromisoformat(reading["timestamp"])
         if timestamp.utcoffset() is not None:
-            timestamp = timestamp.replace(tzinfo=None)
+            timestamp = timestamp.astimezone(timezone.utc).replace(tzinfo=None)
 
         cursor = None
         try:
             cursor = self._get_connection().cursor()
-            cursor.execute(
-                """
+            if has_event_id:
+                cursor.execute(
+                    """
+MERGE INTO {} AS target
+USING (
+    SELECT %s AS EVENT_ID, %s AS CONTAINER_ID, %s AS TIMESTAMP,
+           %s AS TEMPERATURE, %s AS HUMIDITY, %s AS VIBRATION,
+           %s AS PRODUCT, %s AS SOURCE
+) AS source
+ON target.EVENT_ID = source.EVENT_ID
+WHEN NOT MATCHED THEN INSERT (
+    EVENT_ID, CONTAINER_ID, TIMESTAMP, TEMPERATURE, HUMIDITY, VIBRATION,
+    PRODUCT, SOURCE
+) VALUES (
+    source.EVENT_ID, source.CONTAINER_ID, source.TIMESTAMP,
+    source.TEMPERATURE, source.HUMIDITY, source.VIBRATION,
+    source.PRODUCT, source.SOURCE
+)
+""".format(
+                        self._config.fully_qualified_table_name
+                    ),
+                    (
+                        reading["event_id"],
+                        reading["container_id"],
+                        timestamp,
+                        reading["temperature"],
+                        reading["humidity"],
+                        reading["vibration"],
+                        reading["product"],
+                        reading["source"],
+                    ),
+                )
+            else:
+                cursor.execute(
+                    """
 INSERT INTO {}
     (CONTAINER_ID, TIMESTAMP, TEMPERATURE, HUMIDITY, VIBRATION)
 VALUES (%s, %s, %s, %s, %s)
 """.format(
-                    self._config.fully_qualified_table_name
-                ),
-                (
-                    reading["container_id"],
-                    timestamp,
-                    reading["temperature"],
-                    reading["humidity"],
-                    reading["vibration"],
-                ),
-            )
+                        self._config.fully_qualified_table_name
+                    ),
+                    (
+                        reading["container_id"],
+                        timestamp,
+                        reading["temperature"],
+                        reading["humidity"],
+                        reading["vibration"],
+                    ),
+                )
         except Exception as error:
             self._discard_connection()
             raise SnowflakeWriterError("Snowflake insert failed.") from error

@@ -477,6 +477,71 @@ class SnowflakeWriterTests(unittest.TestCase):
         writer.close()
 
     @patch("pipeline.snowflake_writer.snowflake.connector.connect")
+    def test_event_id_uses_idempotent_merge_and_persists_event_fields(
+        self,
+        connect_mock,
+    ):
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.cursor.return_value = cursor
+        connect_mock.return_value = connection
+        writer = SnowflakeWriter(self.config)
+        event = {
+            **self.reading,
+            "timestamp": "2026-11-23T21:32:27.431+00:00",
+            "event_id": "123e4567-e89b-42d3-a456-426614174000",
+            "product": "DEMO-PRODUCT-001",
+            "source": "simulation",
+        }
+
+        writer.insert_reading(event)
+        writer.insert_reading(event)
+
+        self.assertEqual(cursor.execute.call_count, 2)
+        sql, parameters = cursor.execute.call_args.args
+        self.assertIn("MERGE INTO", sql)
+        self.assertIn("ON target.EVENT_ID = source.EVENT_ID", sql)
+        self.assertIn("WHEN NOT MATCHED THEN INSERT", sql)
+        self.assertEqual(
+            parameters,
+            (
+                "123e4567-e89b-42d3-a456-426614174000",
+                "CONTAINER-001",
+                datetime(2026, 11, 23, 21, 32, 27, 431000),
+                4.82,
+                72.16,
+                0.21,
+                "DEMO-PRODUCT-001",
+                "simulation",
+            ),
+        )
+        writer.close()
+
+    @patch("pipeline.snowflake_writer.snowflake.connector.connect")
+    def test_normalizes_offset_aware_timestamp_to_utc_before_storage(
+        self,
+        connect_mock,
+    ):
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.cursor.return_value = cursor
+        connect_mock.return_value = connection
+        writer = SnowflakeWriter(self.config)
+        reading = {
+            **self.reading,
+            "timestamp": "2026-11-23T21:32:27.431+05:30",
+        }
+
+        writer.insert_reading(reading)
+
+        _, parameters = cursor.execute.call_args.args
+        self.assertEqual(
+            parameters[1],
+            datetime(2026, 11, 23, 16, 2, 27, 431000),
+        )
+        writer.close()
+
+    @patch("pipeline.snowflake_writer.snowflake.connector.connect")
     def test_rejects_invalid_readings_without_connecting(self, connect_mock):
         writer = SnowflakeWriter(self.config)
         reading = self.reading.copy()

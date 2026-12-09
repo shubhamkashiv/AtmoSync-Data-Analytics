@@ -10,10 +10,12 @@ from pipeline import kafka_consumer
 
 
 class KafkaConsumerDeserializationTests(unittest.TestCase):
+    @patch("pipeline.kafka_consumer.SnowflakeWriter")
     @patch("pipeline.kafka_consumer.KafkaConsumer")
     def test_uses_compatible_deserializers_for_null_keys_and_json(
         self,
         kafka_consumer_mock,
+        snowflake_writer_mock,
     ):
         consumer = MagicMock()
         consumer.__iter__.return_value = iter([])
@@ -23,6 +25,7 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         consumer.close.assert_called_once_with()
+        snowflake_writer_mock.return_value.close.assert_called_once_with()
         config = kafka_consumer_mock.call_args.kwargs
         key_deserializer = config["key_deserializer"]
         value_deserializer = config["value_deserializer"]
@@ -50,7 +53,7 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
     @patch("pipeline.kafka_consumer.logger.error")
     @patch("pipeline.kafka_consumer.SnowflakeWriter")
     @patch("pipeline.kafka_consumer.KafkaConsumer")
-    def test_logs_malformed_json_and_continues_to_next_message(
+    def test_does_not_commit_malformed_message_or_skip_its_offset(
         self,
         kafka_consumer_mock,
         snowflake_writer_mock,
@@ -92,7 +95,7 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
         with patch("builtins.print") as print_mock:
             result = kafka_consumer.main()
 
-        self.assertEqual(result, 0)
+        self.assertEqual(result, 1)
         consumer.close.assert_called_once_with()
         self.assertFalse(kafka_consumer_mock.call_args.kwargs["enable_auto_commit"])
         logger_error_mock.assert_called_once()
@@ -102,14 +105,29 @@ class KafkaConsumerDeserializationTests(unittest.TestCase):
         self.assertIn(kafka_consumer.TOPIC, logged_details)
         self.assertIn("partition=%s offset=%s", logged_details)
         self.assertIn("Malformed JSON message", logged_details)
-        printed_output = "\n".join(
-            str(args[0]) for args, _ in print_mock.call_args_list
+        printed_output = "\n".join(str(args[0]) for args, _ in print_mock.call_args_list)
+        self.assertNotIn("CONTAINER-002", printed_output)
+        self.assertEqual(consumer.commit.call_count, 0)
+        snowflake_writer_mock.return_value.insert_reading.assert_not_called()
+
+    @patch("pipeline.kafka_consumer.SnowflakeWriter")
+    @patch("pipeline.kafka_consumer.KafkaConsumer")
+    def test_missing_snowflake_configuration_prevents_message_commits(
+        self,
+        kafka_consumer_mock,
+        snowflake_writer_mock,
+    ):
+        consumer = MagicMock()
+        consumer.__iter__.return_value = iter([])
+        kafka_consumer_mock.return_value = consumer
+        snowflake_writer_mock.side_effect = (
+            kafka_consumer.SnowflakeConfigurationError("missing configuration")
         )
-        self.assertIn("CONTAINER-002", printed_output)
-        self.assertIn('"temperature": 5.1', printed_output)
-        self.assertIn("Environmental baseline assessment:", printed_output)
-        self.assertIn('"status": "NORMAL"', printed_output)
-        self.assertEqual(consumer.commit.call_count, 2)
+
+        self.assertEqual(kafka_consumer.main(), 1)
+
+        consumer.commit.assert_not_called()
+        consumer.close.assert_called_once_with()
 
     @patch("pipeline.kafka_consumer.SnowflakeWriter")
     @patch("pipeline.kafka_consumer.KafkaConsumer")

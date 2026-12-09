@@ -2,6 +2,7 @@
 
 import sys
 import time
+from uuid import uuid4
 
 from kafka import KafkaProducer
 from kafka.errors import KafkaError
@@ -12,12 +13,56 @@ from iot_simulator.config import (
     GENERATION_INTERVAL_SECONDS,
     READINGS_PER_CONTAINER,
 )
+from iot_simulator.container_metadata import DEMO_CONTAINER_METADATA
+from iot_simulator.container_registration import (
+    ContainerRegistrationError,
+    read_environment,
+    verify_demo_containers,
+)
 from iot_simulator.sensor_simulator import create_sensor_state, generate_reading
-from pipeline.data_validator import validate_sensor_reading
+from pipeline.data_validator import validate_sensor_event
 
 
 BROKER = "127.0.0.1:9092"
-TOPIC = "atmosync.sensor-readings"
+TOPIC = "sensor.raw"
+MAX_SEND_ATTEMPTS = 3
+SEND_RETRY_DELAY_SECONDS = 1
+
+
+def build_sensor_event(reading):
+    """Enrich one simulator reading with its canonical event metadata."""
+    if not isinstance(reading, dict):
+        raise ValueError("Reading must be a dictionary.")
+
+    container_id = reading.get("container_id")
+    if not isinstance(container_id, str):
+        raise ValueError("Reading has no registered container ID.")
+    container_metadata = DEMO_CONTAINER_METADATA.get(container_id)
+    if container_metadata is None:
+        raise ValueError(
+            "No registration metadata for container {!r}.".format(container_id)
+        )
+
+    event = reading.copy()
+    event.setdefault("event_id", str(uuid4()))
+    event["product"] = container_metadata["product"]
+    event["source"] = "simulation"
+    return event
+
+
+def _send_sensor_event(producer, event):
+    """Retry transient send failures using the same serialized event identity."""
+    for attempt in range(MAX_SEND_ATTEMPTS):
+        try:
+            return producer.send(
+                TOPIC,
+                key=event["container_id"],
+                value=event,
+            ).get(timeout=10)
+        except KafkaError as error:
+            if not error.retriable or attempt == MAX_SEND_ATTEMPTS - 1:
+                raise
+            time.sleep(SEND_RETRY_DELAY_SECONDS * (2 ** attempt))
 
 
 def _print_reading_summary(
@@ -34,6 +79,24 @@ def _print_reading_summary(
 
 
 def main() -> int:
+    try:
+        api_base_url, api_key = read_environment()
+        registration_results = verify_demo_containers(api_base_url, api_key)
+    except ContainerRegistrationError as error:
+        print("Container registration check failed: {}".format(error), file=sys.stderr)
+        return 1
+    unverified = [result for result in registration_results if not result.succeeded]
+    if unverified:
+        for result in unverified:
+            print(
+                "Container {} is not verified: {}".format(
+                    result.container_id,
+                    result.message,
+                ),
+                file=sys.stderr,
+            )
+        return 1
+
     sensor_states = {
         container_id: create_sensor_state() for container_id in CONTAINER_IDS
     }
@@ -61,7 +124,17 @@ def main() -> int:
                     sensor_states[container_id],
                 )
                 total_generated += 1
-                validation_result = validate_sensor_reading(reading)
+                try:
+                    event = build_sensor_event(reading)
+                except ValueError as error:
+                    invalid_rejected += 1
+                    print(
+                        f"Rejected reading for {container_id}; "
+                        f"event error: {error}"
+                    )
+                    continue
+
+                validation_result = validate_sensor_event(event)
                 if not validation_result["is_valid"]:
                     invalid_rejected += 1
                     errors = "; ".join(validation_result["errors"])
@@ -72,11 +145,7 @@ def main() -> int:
                     continue
 
                 try:
-                    metadata = producer.send(
-                        TOPIC,
-                        key=container_id,
-                        value=reading,
-                    ).get(timeout=10)
+                    kafka_metadata = _send_sensor_event(producer, event)
                 except KafkaError as error:
                     print(
                         f"Could not send reading for {container_id}: {error}",
@@ -87,7 +156,8 @@ def main() -> int:
                 valid_sent += 1
                 print(
                     f"Sent reading for {container_id} to "
-                    f"{metadata.topic} (partition {metadata.partition})"
+                    f"{kafka_metadata.topic} "
+                    f"(partition {kafka_metadata.partition})"
                 )
 
             if reading_number < READINGS_PER_CONTAINER - 1:

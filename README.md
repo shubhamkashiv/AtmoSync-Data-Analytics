@@ -26,16 +26,19 @@ AtmoSync Micro-Climate Arbitrage Analytics Project
 
 ## Local Kafka setup
 
-This repository includes a single-node Kafka broker for local development. It
-uses Kafka's KRaft mode, so ZooKeeper is not needed. It is intended for local
-testing, not production use.
+This repository includes one single-node Kafka broker for local development.
+It uses Kafka's KRaft mode, so ZooKeeper is not needed. The same Compose file
+starts PostgreSQL, the registration API, the `sensor.raw` persistence worker,
+and the outbox relay. These services are for local testing, not production use.
 
 ### Start Kafka
 
-From the repository root, in PowerShell:
+Create a local `.env` from `.env.example`, then set non-empty local values for
+`POSTGRES_PASSWORD` and `ATMOSYNC_API_KEY`. Do not commit `.env`. From the
+repository root, in PowerShell:
 
 ```powershell
-docker compose up -d
+docker compose up -d --build
 ```
 
 Confirm that the container is running and check its startup logs:
@@ -49,15 +52,45 @@ The broker should become available to Python clients on Windows at
 `localhost:9092`. Use `kafka:19092` for clients running in another container
 attached to the same Docker Compose network.
 
+The Compose `kafka-init` service provisions `sensor.raw` and
+`sensor.dead_letter` on the existing broker. PostgreSQL is exposed on
+`localhost:5434` by default, and the API on `http://localhost:8001`.
+PostgreSQL tables and the operational `mart_live_monitoring` view are created
+when a new named PostgreSQL volume is first initialized. The idempotent
+`postgres-migrate` service also applies `backend/migrations/001_operational_pipeline.sql`
+to existing volumes without deleting or rewriting their historical rows.
+Review custom schema differences before deploying this migration to a database
+that is not the project-local Compose database.
+
 Stop Kafka but keep its data:
 
 ```powershell
 docker compose down
 ```
 
-The named `kafka_data` volume preserves Kafka's data when the container is
-stopped or recreated. To intentionally remove that data as well, run
-`docker compose down -v`.
+The named `kafka_data` and `postgres_data` volumes preserve service data when
+containers are stopped or recreated. Do not use `docker compose down -v` unless
+you intentionally want to permanently delete local Kafka and PostgreSQL data.
+
+### Register DEMO/SIMULATED containers with the backend
+
+The registration client submits the three illustrative containers in
+`iot_simulator/container_metadata.py` to the FastAPI backend. Their routes,
+quantities, prices, and sensor thresholds are demo values, not real business
+data. Start the backend separately, then set its URL and API key in the
+PowerShell environment without placing the key in source control:
+
+```powershell
+$env:ATMOSYNC_API_BASE_URL = "http://localhost:8001"
+$env:ATMOSYNC_API_KEY = "<your backend API key>"
+python -m iot_simulator.container_registration
+```
+
+The client uses Bearer authentication and reports each container result. An
+existing container returns HTTP 409; it is considered registered only after
+the API returns and the client verifies every persisted metadata field.
+`http://localhost:8001/docs` exposes the local API documentation, and
+`http://localhost:8001/api/health` checks API/PostgreSQL availability.
 
 ### Configuration explained
 
@@ -77,40 +110,67 @@ stopped or recreated. To intentionally remove that data as well, run
 
 ## Python Kafka producer and consumer
 
-Install the only additional Python dependency from the repository root:
+Install the Kafka Python dependency from the repository root if it is not
+already installed:
 
 ```powershell
 python -m pip install kafka-python
 ```
 
-Make sure Kafka is running and the `atmosync.sensor-readings` topic exists.
-Start the consumer first in one PowerShell terminal:
-
-```powershell
-python -m pipeline.kafka_consumer
-```
-
-In a second terminal, from the repository root, start the producer:
+Make sure the Compose services are running and register all demo containers.
+The producer checks that each registration matches the stored metadata before
+publishing any event. From the repository root, start the producer:
 
 ```powershell
 python -m pipeline.kafka_producer
 ```
 
-The producer reuses the IoT simulator settings and sends JSON readings keyed
-by `container_id` to `localhost:9092`. It sends the configured number of
-readings for each container at the configured interval. The consumer prints
-each message key and its decoded JSON reading and environmental baseline
-assessment. When Snowflake credentials are configured, valid readings are
-also inserted into `ATMOSYNC_DB.RAW_DATA.SENSOR_READINGS`. Malformed JSON is
-logged and skipped; invalid readings are assessed but not written. Without the
-required Snowflake credentials, the consumer continues in Kafka-only mode and
-logs a warning. Stop the consumer with `Ctrl+C`.
+The producer first verifies the persisted metadata for all three demo
+containers; it refuses to publish if registration is missing, mismatched, or
+unavailable. It then sends enriched JSON readings keyed by `container_id` to
+`localhost:9092`, including a UUID event ID, a timezone-aware UTC timestamp,
+and the registered demo product and simulation source. It sends the configured
+number of readings for each container at the configured interval.
 
-The consumer commits Kafka offsets after processing each message. A Snowflake
-write failure stops consumption without committing that message, allowing it
-to be retried after restart. Delivery is at-least-once: a reading may be
-inserted more than once if the Snowflake insert succeeds but Kafka offset
-commit fails.
+The existing `pipeline.kafka_consumer` remains on the legacy
+`atmosync.sensor-readings` topic and does not consume `sensor.raw`. Keep it for
+legacy messages. The Docker `backend.worker` is the consumer for the canonical
+`sensor.raw` topic; do not start the legacy consumer as a substitute.
+
+## Integrated backend data flow
+
+1. Register the illustrative metadata once with
+   `python -m iot_simulator.container_registration`.
+2. The simulator produces an event with `event_id`, `container_id`, `product`,
+   `temperature`, `humidity`, `vibration`, an aware UTC `timestamp`, and
+   `source="simulation"`. It does not invent a location.
+3. The producer validates the event and publishes it to the single
+   `sensor.raw` topic. Transient retries reuse the same event object and UUID.
+4. The backend worker validates the event and registered container/product,
+   then writes the sensor row and Snowflake outbox row in one PostgreSQL
+   transaction. It commits the Kafka offset only after PostgreSQL commits.
+5. Invalid, missing-metadata, and event-ID-conflict cases are persisted in
+   PostgreSQL's `dead_letter_events` table and queued for `sensor.dead_letter`
+   delivery. The API exposes their status and guarded replay/reconciliation
+   endpoints.
+6. The outbox relay retries Kafka DLQ delivery and Snowflake delivery with
+   backoff. Snowflake writes use `event_id`-based `MERGE`; a failed or
+   unavailable destination leaves the PostgreSQL outbox item pending.
+
+The delivery guarantee is **at-least-once with idempotent effects**, not a
+distributed atomic transaction. PostgreSQL operational records and Snowflake
+historical analytical records are separate destinations. The local
+`mart_live_monitoring` view describes operational simulator events; it does not
+convert historical weather or shipment datasets into a live sensor feed.
+
+The client-side registration command reads these environment variable names:
+`ATMOSYNC_API_BASE_URL` and `ATMOSYNC_API_KEY`. Compose also requires
+`POSTGRES_PASSWORD` and `ATMOSYNC_API_KEY`; optional service settings include
+`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PORT`, and `API_PORT`. Snowflake
+settings are `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD`,
+`SNOWFLAKE_AUTHENTICATOR`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_DATABASE`,
+`SNOWFLAKE_SCHEMA`, and `SNOWFLAKE_ROLE`. Password authentication requires the
+password; external-browser authentication does not.
 
 ### Configure Snowflake persistence
 
@@ -120,16 +180,22 @@ Install the project dependencies, including the official Snowflake connector:
 python -m pip install -r requirements.txt
 ```
 
-Create a local `.env` file from the example, then edit it with your Snowflake
-credentials. `.env` is ignored by Git and should never be committed:
+If you do not already have a local `.env`, create one from the example, then
+edit it with your local settings. Do not overwrite an existing `.env`; it is
+ignored by Git and should never be committed:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Set the required values in `.env`:
+Set these variable names in `.env`; keep the password and API key local and
+private:
 
 ```dotenv
+POSTGRES_DB=atmosync
+POSTGRES_USER=atmosync_app
+POSTGRES_PASSWORD=<set a private local value>
+ATMOSYNC_API_KEY=<set a private local value>
 SNOWFLAKE_ACCOUNT=<your Snowflake account identifier>
 SNOWFLAKE_USER=<your Snowflake username>
 SNOWFLAKE_PASSWORD=<your Snowflake password>
@@ -137,12 +203,17 @@ SNOWFLAKE_PASSWORD=<your Snowflake password>
 
 The account identifier should be the value accepted by the connector (the
 account URL's hostname prefix may be used, without
-`.snowflakecomputing.com`). Do not share or commit your `.env` file. Start the
-consumer from the repository root:
+`.snowflakecomputing.com`). Do not share or commit your `.env` file. The
+canonical `sensor.raw` path uses the PostgreSQL outbox relay in Compose; recreate
+that service after changing Snowflake settings:
 
 ```powershell
-python -m pipeline.kafka_consumer
+docker compose up -d --build outbox-relay
 ```
+
+`python -m pipeline.kafka_consumer` is retained only for messages on the legacy
+`atmosync.sensor-readings` topic. It requires Snowflake persistence and will not
+commit malformed or failed records.
 
 Warehouse, database, schema, and role are optional and default to the values
 shown below. You can set them in the shell or add them to `.env`:
@@ -168,15 +239,19 @@ SNOWFLAKE_AUTHENTICATOR=externalbrowser
 
 When `SNOWFLAKE_AUTHENTICATOR=externalbrowser`, `SNOWFLAKE_PASSWORD` is not
 required. The Snowflake Python Connector opens the browser authentication flow.
-For password authentication, omit `SNOWFLAKE_AUTHENTICATOR` or set it to
+The Compose outbox relay is non-interactive; use password authentication for
+that service. External-browser authentication remains available for an
+interactive local Snowflake connection check or the legacy consumer. For
+password authentication, omit `SNOWFLAKE_AUTHENTICATOR` or set it to
 `snowflake`, and provide `SNOWFLAKE_PASSWORD`.
 
 ### Provision the Snowflake schema
 
 In the Snowflake web interface, open a worksheet and select the `SYSADMIN`
 role. Copy the contents of `sql/snowflake_schema.sql` into the worksheet and
-run the statements. The script creates `ATMOSYNC_DB`, `RAW_DATA`, and
-`SENSOR_READINGS` with `IF NOT EXISTS` checks so it is safe to rerun.
+run the statements. For existing tables, also apply the additive migration
+`sql/migrations/001_sensor_event_idempotency.sql`; `CREATE TABLE IF NOT EXISTS`
+does not update an existing table.
 
 Do not put account identifiers, usernames, passwords, or other credentials in
 the SQL file or worksheet script. Configure the application credentials only
@@ -318,10 +393,10 @@ From the repository root, run:
 pip install -r requirements.txt
 ```
 
-### Start Kafka
+### Start the local stack
 
 ```powershell
-docker compose up -d
+docker compose up -d --build
 ```
 
 Check the Kafka containers:
@@ -340,11 +415,14 @@ through Kafka:
    sensor values.
 3. The Kafka producer validates each generated reading and publishes valid
    readings as JSON.
-4. Messages are published to the `atmosync.sensor-readings` topic.
-5. The Kafka consumer reads messages and deserializes their keys and JSON
-   values.
-6. Malformed JSON messages are logged and skipped so the consumer can continue
-   with subsequent messages.
+4. The producer verifies registered demo metadata and adds the demo product,
+   `source="simulation"`, and
+   one UUID `event_id`, then publishes to `sensor.raw`.
+5. The timestamp is timezone-aware UTC at measurement time; sensor values,
+   generation cadence, and anomaly behavior are unchanged.
+6. The Docker worker persists to PostgreSQL and its transactional outbox
+   before committing Kafka offsets; the relay handles Snowflake and monitored
+   dead-letter delivery.
 
 ### Prerequisites
 
@@ -365,10 +443,15 @@ From the repository root, start the Apache Kafka 4.4.0 broker:
 docker compose up -d
 ```
 
-The Compose service runs Kafka in KRaft mode and is available to the local
-Python applications at `127.0.0.1:9092`.
+The Compose services run Kafka in KRaft mode and expose it to local Python
+applications at `127.0.0.1:9092`.
 
-### Run the consumer
+### Legacy consumer (optional)
+
+`pipeline.kafka_consumer` still reads only `atmosync.sensor-readings`. It is
+not part of the `sensor.raw` to PostgreSQL to Snowflake path. Run it only when
+you have legacy messages on that topic; it is not needed alongside the
+canonical producer and backend worker.
 
 In Terminal 1, from the repository root:
 
@@ -385,12 +468,45 @@ python -m pipeline.kafka_producer
 ```
 
 The producer reports sent and rejected readings, then displays a summary of
-generated, sent, and rejected totals. Stop the consumer with `Ctrl+C`.
+generated, sent, and rejected totals. Stop the producer with `Ctrl+C`; the
+Docker backend worker consumes `sensor.raw` independently.
 
 ### Run unit tests
 
 From the repository root:
 
 ```powershell
+python -m pip install -r requirements-dev.txt
 python -m pytest -v
 ```
+
+### Dashboards and data boundaries
+
+The existing Streamlit data-quality dashboard remains available with
+`python -m streamlit run dashboard/app.py`. It reads the local data-quality
+report and does not present historical datasets as current sensor readings.
+PostgreSQL is the operational store for registrations, current readings,
+outbox state, and DLQ reconciliation. Snowflake remains the analytical store
+for historical sensor events and weather data.
+
+Rushi's remote Superset configuration and marts depend on additional risk,
+market-price, and financial tables that are not part of this branch's
+operational schema, so those services were not merged into this Compose stack.
+Shraddha's remote SQL examples query the historical
+`ATMOSYNC_DB.RAW_DATA.WEATHER_DATA` table and are not live sensor views; apply
+them only in a Snowflake environment where that historical table exists.
+
+### Limitations and manual verification
+
+- Configure the environment variables above, start Compose, register demo
+  containers, apply the Snowflake base schema and additive migration, and
+  verify the Snowflake connection before expecting the outbox to drain.
+- If Snowflake is unavailable or unconfigured, events remain in PostgreSQL's
+  retryable outbox; use authenticated `/api/v1/outbox` and
+  `/api/v1/dead-letters` endpoints to inspect pending deliveries and DLQ
+  records. Replay or resolve dead letters only after operational review.
+- Kafka is a single local broker with plaintext listeners; it is not
+  production hardened or highly available.
+- The project uses simulated demo readings and illustrative metadata. No
+  live hardware feed or scientifically validated food-spoilage prediction is
+  claimed.

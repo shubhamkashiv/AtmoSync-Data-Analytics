@@ -60,10 +60,13 @@ def main() -> int:
     try:
         snowflake_writer = SnowflakeWriter()
     except SnowflakeConfigurationError as error:
-        logger.warning("Snowflake persistence disabled: %s", error)
+        logger.error("Snowflake persistence is required for this legacy consumer: %s", error)
         snowflake_writer = None
+        snowflake_failed = True
 
     try:
+        if snowflake_writer is None:
+            return 1
         for message in consumer:
             if isinstance(message.value, MalformedJsonMessage):
                 logger.error(
@@ -76,21 +79,30 @@ def main() -> int:
                     message.value.raw_value,
                     message.value.error,
                 )
-                consumer.commit()
-                continue
+                snowflake_failed = True
+                break
 
             print(f"Key: {message.key}")
             print(json.dumps(message.value, indent=2), flush=True)
             assessment = assess_spoilage_risk(message.value)
             print("Environmental baseline assessment:")
             print(json.dumps(assessment, indent=2), flush=True)
-            if snowflake_writer is not None and assessment["status"] != "INVALID":
-                try:
-                    snowflake_writer.insert_reading(message.value)
-                except SnowflakeWriterError as error:
-                    logger.error("Could not persist sensor reading: %s", error)
-                    snowflake_failed = True
-                    break
+            if assessment["status"] == "INVALID":
+                logger.error(
+                    "Invalid legacy sensor message at %s/%s/%s; "
+                    "Kafka offset was not committed.",
+                    message.topic,
+                    message.partition,
+                    message.offset,
+                )
+                snowflake_failed = True
+                break
+            try:
+                snowflake_writer.insert_reading(message.value)
+            except SnowflakeWriterError as error:
+                logger.error("Could not persist sensor reading: %s", error)
+                snowflake_failed = True
+                break
             consumer.commit()
     except KeyboardInterrupt:
         print("\nConsumer stopped.")

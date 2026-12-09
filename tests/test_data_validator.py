@@ -3,6 +3,7 @@
 import unittest
 
 from pipeline.data_validator import validate_sensor_reading
+from pipeline.data_validator import validate_sensor_event
 
 
 class ValidateSensorReadingTests(unittest.TestCase):
@@ -13,6 +14,13 @@ class ValidateSensorReadingTests(unittest.TestCase):
             "temperature": 4.82,
             "humidity": 72.16,
             "vibration": 0.21,
+        }
+        self.valid_event = {
+            **self.valid_reading,
+            "event_id": "123e4567-e89b-42d3-a456-426614174000",
+            "timestamp": "2026-11-23T21:32:27.431+00:00",
+            "product": "DEMO-PRODUCT-001",
+            "source": "simulation",
         }
 
     def test_valid_reading(self):
@@ -132,6 +140,67 @@ class ValidateSensorReadingTests(unittest.TestCase):
                 self.assertEqual(
                     result["errors"], ["Reading must be a dictionary."]
                 )
+
+    def test_legacy_sensor_validation_remains_compatible_with_naive_timestamp(self):
+        result = validate_sensor_reading(self.valid_reading)
+
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(result["errors"], [])
+
+    def test_valid_sensor_event_includes_required_event_fields(self):
+        result = validate_sensor_event(self.valid_event)
+
+        self.assertTrue(result["is_valid"])
+        self.assertEqual(result["errors"], [])
+
+    def test_sensor_event_requires_event_id_product_and_source(self):
+        for field in ("event_id", "product", "source"):
+            with self.subTest(field=field):
+                event = self.valid_event.copy()
+                del event[field]
+
+                result = validate_sensor_event(event)
+
+                self.assertFalse(result["is_valid"])
+                self.assertIn(f"{field} is required.", result["errors"])
+
+    def test_sensor_event_requires_uuid_and_supported_source(self):
+        event = self.valid_event.copy()
+        event["event_id"] = "not-a-uuid"
+        event["source"] = "unknown"
+
+        result = validate_sensor_event(event)
+
+        self.assertFalse(result["is_valid"])
+        self.assertIn("event_id must be a UUID string.", result["errors"])
+        self.assertTrue(any("source must be one of:" in error for error in result["errors"]))
+
+    def test_sensor_event_requires_timezone_aware_utc_timestamp(self):
+        for timestamp in (
+            "2026-11-23T21:32:27.431",
+            "2026-11-23T21:32:27.431+05:30",
+        ):
+            with self.subTest(timestamp=timestamp):
+                event = self.valid_event.copy()
+                event["timestamp"] = timestamp
+
+                result = validate_sensor_event(event)
+
+                self.assertFalse(result["is_valid"])
+                self.assertTrue(
+                    any("timestamp must" in error for error in result["errors"])
+                )
+
+    def test_sensor_event_preserves_existing_sensor_value_validation(self):
+        event = self.valid_event.copy()
+        event["temperature"] = 101
+
+        result = validate_sensor_event(event)
+
+        self.assertFalse(result["is_valid"])
+        self.assertTrue(
+            any("temperature must be between" in error for error in result["errors"])
+        )
 
 
 if __name__ == "__main__":
