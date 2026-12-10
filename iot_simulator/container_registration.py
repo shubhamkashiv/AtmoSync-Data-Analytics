@@ -1,9 +1,12 @@
 """Register demo containers with the AtmoSync FastAPI backend."""
 
 import json
+import math
 import os
+import re
 import sys
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from json import JSONDecodeError
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -21,6 +24,18 @@ REGISTRATION_PATH = "/api/v1/containers"
 REGISTRATION_LOOKUP_PATH = "/api/v1/containers/{}/registration"
 REQUEST_TIMEOUT_SECONDS = 10
 DUPLICATE_DETAIL = "Container already exists."
+NUMERIC_FIELD_PRECISIONS = {
+    "quantity_kg": (14, 3),
+    "min_temp_c": (8, 3),
+    "max_temp_c": (8, 3),
+    "max_humidity_pct": (8, 3),
+    "max_vibration_g": (8, 4),
+    "contract_price_per_kg": (14, 4),
+    "logistics_cost": (14, 2),
+}
+DECIMAL_STRING_PATTERN = re.compile(
+    r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$"
+)
 
 
 class ContainerRegistrationError(RuntimeError):
@@ -111,13 +126,67 @@ def _is_duplicate_registration(error):
 
 
 def _registration_matches(response_data, metadata):
-    return (
-        isinstance(response_data, dict)
-        and all(
-            response_data.get(field) == metadata[field]
-            for field in CONTAINER_REGISTRATION_REQUIRED_FIELDS
-        )
-    )
+    if not isinstance(response_data, dict) or not isinstance(metadata, dict):
+        return False
+
+    for field in CONTAINER_REGISTRATION_REQUIRED_FIELDS:
+        if field not in response_data or field not in metadata:
+            return False
+
+        response_value = response_data[field]
+        metadata_value = metadata[field]
+        if field in NUMERIC_FIELD_PRECISIONS:
+            response_number = _normalize_registration_number(field, response_value)
+            metadata_number = _normalize_registration_number(field, metadata_value)
+            if (
+                response_number is None
+                or metadata_number is None
+                or response_number != metadata_number
+            ):
+                return False
+        elif (
+            not isinstance(response_value, str)
+            or not isinstance(metadata_value, str)
+            or response_value != metadata_value
+        ):
+            return False
+    return True
+
+
+def _normalize_registration_number(field, value):
+    """Normalize supported numeric values to the PostgreSQL column scale."""
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, Decimal, str)
+    ):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, str) and DECIMAL_STRING_PATTERN.fullmatch(value) is None:
+        return None
+
+    try:
+        number = Decimal.from_float(value) if isinstance(value, float) else Decimal(value)
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
+        return None
+
+    if not number.is_finite():
+        return None
+
+    precision, scale = NUMERIC_FIELD_PRECISIONS[field]
+    integer_digits = precision - scale
+    if number and number.adjusted() >= integer_digits:
+        return None
+
+    quantum = Decimal(1).scaleb(-scale)
+    try:
+        with localcontext() as context:
+            context.prec = precision + scale + 2
+            normalized = number.quantize(quantum, rounding=ROUND_HALF_UP)
+        if normalized and normalized.adjusted() >= integer_digits:
+            return None
+        return normalized
+    except InvalidOperation:
+        return None
 
 
 def verify_registered_container(metadata, api_base_url, api_key):

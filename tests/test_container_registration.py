@@ -1,6 +1,7 @@
 """Tests for the mocked AtmoSync container-registration client."""
 
 import json
+from decimal import Decimal
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
@@ -12,6 +13,7 @@ from iot_simulator.container_registration import (
     API_BASE_URL_ENV,
     API_KEY_ENV,
     ContainerRegistrationError,
+    _registration_matches,
     main,
     register_container,
     register_demo_containers,
@@ -132,6 +134,84 @@ def test_duplicate_registration_is_success_only_when_all_fields_match():
     assert lookup_request.full_url.endswith(
         "/api/v1/containers/{}/registration".format(metadata["container_id"])
     )
+
+
+def test_registration_matching_normalizes_decimal_and_float_values():
+    metadata = dict(next(iter(DEMO_CONTAINER_METADATA.values())))
+    metadata["quantity_kg"] = 0.1
+    response_data = {
+        **metadata,
+        "quantity_kg": Decimal("0.100"),
+        "min_temp_c": Decimal("2.000"),
+        "max_temp_c": Decimal("8.000"),
+        "max_humidity_pct": Decimal("85.000"),
+        "max_vibration_g": Decimal("0.5000"),
+        "contract_price_per_kg": Decimal("2.5000"),
+        "logistics_cost": Decimal("125.00"),
+    }
+
+    assert _registration_matches(response_data, metadata)
+
+
+def test_registration_matching_accepts_decimal_strings_from_json_responses():
+    metadata = dict(next(iter(DEMO_CONTAINER_METADATA.values())))
+    response_data = {
+        **metadata,
+        "quantity_kg": "1000.000",
+        "min_temp_c": "2.000",
+        "max_temp_c": "8.000",
+        "max_humidity_pct": "85.000",
+        "max_vibration_g": "0.5000",
+        "contract_price_per_kg": "2.5000",
+        "logistics_cost": "125.00",
+    }
+
+    assert _registration_matches(response_data, metadata)
+
+
+def test_registration_matching_rejects_genuine_numeric_mismatch():
+    metadata = dict(next(iter(DEMO_CONTAINER_METADATA.values())))
+    response_data = {**metadata, "quantity_kg": Decimal("1000.001")}
+
+    assert not _registration_matches(response_data, metadata)
+
+
+@pytest.mark.parametrize("missing_side", ["response", "metadata"])
+def test_registration_matching_rejects_missing_numeric_fields(missing_side):
+    metadata = dict(next(iter(DEMO_CONTAINER_METADATA.values())))
+    response_data = dict(metadata)
+    target = response_data if missing_side == "response" else metadata
+    del target["quantity_kg"]
+
+    assert not _registration_matches(response_data, metadata)
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        None,
+        True,
+        float("nan"),
+        float("inf"),
+        Decimal("NaN"),
+        Decimal("Infinity"),
+        "not-a-number",
+        "NaN",
+        "Infinity",
+        object(),
+    ],
+)
+@pytest.mark.parametrize("invalid_side", ["response", "metadata"])
+def test_registration_matching_rejects_invalid_numeric_values(
+    invalid_value,
+    invalid_side,
+):
+    metadata = dict(next(iter(DEMO_CONTAINER_METADATA.values())))
+    response_data = dict(metadata)
+    target = response_data if invalid_side == "response" else metadata
+    target["quantity_kg"] = invalid_value
+
+    assert not _registration_matches(response_data, metadata)
 
 
 def test_other_http_errors_are_reported_without_response_details():
