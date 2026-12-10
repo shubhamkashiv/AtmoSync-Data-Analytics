@@ -326,6 +326,39 @@ def test_outbox_snowflake_failure_remains_retryable():
     mark_delivered.assert_not_called()
 
 
+def test_outbox_retry_delay_is_exponential_and_capped():
+    assert [outbox_relay.retry_delay_seconds(attempts) for attempts in (0, 1, 8, 9, 100)] == [
+        1,
+        2,
+        256,
+        300,
+        300,
+    ]
+
+
+def test_mark_failed_persists_retry_delay_and_safe_diagnostic():
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    error = SnowflakeWriterError(
+        "Snowflake insert failed: SAML provider rejected the request."
+    )
+
+    with patch(
+        "backend.outbox_relay.connect_database",
+        return_value=connection,
+    ):
+        outbox_relay.mark_failed(22, 100, error)
+
+    sql, parameters = connection.execute.call_args.args
+    assert "available_at = NOW()" in sql
+    assert parameters[0] == 300
+    assert parameters[1] == (
+        "SnowflakeWriterError: Snowflake insert failed: "
+        "SAML provider rejected the request."
+    )
+    assert parameters[2] == 22
+
+
 def test_dead_letter_kafka_publish_is_acknowledged_before_outbox_delivery():
     row = {
         "outbox_id": 20,

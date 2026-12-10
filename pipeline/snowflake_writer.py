@@ -19,6 +19,7 @@ REQUIRED_ENV_VARS = (
 )
 PASSWORD_AUTHENTICATOR = "snowflake"
 EXTERNAL_BROWSER_AUTHENTICATOR = "externalbrowser"
+SNOWFLAKE_USER_PREFIX = "SNOWFLAKE_USER="
 DEFAULT_DATABASE = "ATMOSYNC_DB"
 DEFAULT_SCHEMA = "RAW_DATA"
 SENSOR_READINGS_TABLE = "SENSOR_READINGS"
@@ -57,6 +58,18 @@ def sanitize_connector_error(error, sensitive_values=()):
     return message
 
 
+def _normalize_snowflake_user(value):
+    """Remove one accidentally repeated variable name from the username value."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if value.startswith(SNOWFLAKE_USER_PREFIX):
+        value = value[len(SNOWFLAKE_USER_PREFIX):].strip()
+        if value.startswith(SNOWFLAKE_USER_PREFIX):
+            return ""
+    return value
+
+
 def validate_snowflake_config():
     """Return whether required Snowflake settings are present and missing names."""
     load_dotenv()
@@ -68,7 +81,11 @@ def validate_snowflake_config():
         required_names.append("SNOWFLAKE_PASSWORD")
     missing_variables = [
         name for name in required_names
-        if not os.environ.get(name, "").strip()
+        if not (
+            _normalize_snowflake_user(os.environ.get(name, ""))
+            if name == "SNOWFLAKE_USER"
+            else os.environ.get(name, "").strip()
+        )
     ]
     return {
         "is_configured": not missing_variables,
@@ -172,9 +189,14 @@ class SnowflakeConfig:
         required_names = list(REQUIRED_ENV_VARS)
         if authenticator != EXTERNAL_BROWSER_AUTHENTICATOR:
             required_names.append("SNOWFLAKE_PASSWORD")
+        user = _normalize_snowflake_user(os.environ.get("SNOWFLAKE_USER", ""))
         missing = [
             name for name in required_names
-            if not os.environ.get(name, "").strip()
+            if not (
+                user
+                if name == "SNOWFLAKE_USER"
+                else os.environ.get(name, "").strip()
+            )
         ]
         if missing:
             raise SnowflakeConfigurationError(
@@ -197,7 +219,7 @@ class SnowflakeConfig:
 
         return cls(
             account=os.environ["SNOWFLAKE_ACCOUNT"].strip(),
-            user=os.environ["SNOWFLAKE_USER"].strip(),
+            user=user,
             password=(
                 os.environ.get("SNOWFLAKE_PASSWORD", "").strip()
                 if authenticator == PASSWORD_AUTHENTICATOR
@@ -360,7 +382,17 @@ VALUES (%s, %s, %s, %s, %s)
                 )
         except Exception as error:
             self._discard_connection()
-            raise SnowflakeWriterError("Snowflake insert failed.") from error
+            safe_message = sanitize_connector_error(
+                error,
+                (
+                    self._config.account,
+                    self._config.user,
+                    self._config.password,
+                ),
+            )
+            raise SnowflakeWriterError(
+                "Snowflake insert failed: " + safe_message
+            ) from error
         finally:
             if cursor is not None:
                 try:

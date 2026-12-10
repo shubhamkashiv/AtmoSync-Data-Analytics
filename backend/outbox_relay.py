@@ -25,6 +25,12 @@ STOP = False
 logger = logging.getLogger(__name__)
 
 
+def retry_delay_seconds(attempts: int) -> int:
+    """Return a capped exponential delay while keeping records retryable."""
+    exponent = min(max(attempts, 0), 9)
+    return min(2 ** exponent, MAX_BACKOFF_SECONDS)
+
+
 def claim_outbox_batch() -> list[dict]:
     with connect_database() as connection:
         rows = connection.execute(
@@ -64,8 +70,13 @@ def mark_delivered(outbox_id: int) -> None:
 
 
 def mark_failed(outbox_id: int, attempts: int, error: Exception) -> None:
-    next_attempt = min(2 ** min(attempts, 8), MAX_BACKOFF_SECONDS)
-    safe_error = "{}: delivery failed".format(type(error).__name__)[:300]
+    next_attempt = retry_delay_seconds(attempts)
+    detail = (
+        str(error)
+        if isinstance(error, (SnowflakeWriterError, SnowflakeConfigurationError))
+        else "delivery failed"
+    )
+    safe_error = "{}: {}".format(type(error).__name__, detail)[:300]
     with connect_database() as connection:
         connection.execute(
             """
@@ -115,10 +126,19 @@ def relay_once(
             ValueError,
         ) as error:
             mark_failed(row["outbox_id"], row["attempts"], error)
+            detail = (
+                str(error)
+                if isinstance(
+                    error,
+                    (SnowflakeWriterError, SnowflakeConfigurationError),
+                )
+                else "delivery failed"
+            )
             logger.warning(
-                "Outbox item %s remains pending after %s.",
+                "Outbox item %s remains pending: %s: %s",
                 row["outbox_id"],
                 type(error).__name__,
+                detail[:300],
             )
             retried += 1
         else:

@@ -126,6 +126,58 @@ class SnowflakeConfigTests(unittest.TestCase):
         self.assertEqual(config.role, "role")
         self.assertEqual(config.authenticator, "snowflake")
 
+    def test_strips_one_duplicated_username_variable_prefix(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_USER": "SNOWFLAKE_USER=actual-user",
+            "SNOWFLAKE_PASSWORD": "password",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            config = SnowflakeConfig.from_env()
+
+        self.assertEqual(config.user, "actual-user")
+
+    def test_config_validation_accepts_single_duplicated_username_prefix(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_USER": "SNOWFLAKE_USER=actual-user",
+            "SNOWFLAKE_AUTHENTICATOR": "externalbrowser",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+
+        self.assertEqual(
+            result,
+            {"is_configured": True, "missing_variables": []},
+        )
+
+    def test_rejects_repeated_username_variable_prefix_without_disclosure(self):
+        environment = {
+            "SNOWFLAKE_ACCOUNT": "account",
+            "SNOWFLAKE_USER": "SNOWFLAKE_USER=SNOWFLAKE_USER=private-user",
+            "SNOWFLAKE_PASSWORD": "private-password",
+        }
+        with patch("pipeline.snowflake_writer.load_dotenv"), patch.dict(
+            os.environ, environment, clear=True
+        ):
+            result = validate_snowflake_config()
+            with self.assertRaises(SnowflakeConfigurationError) as error:
+                SnowflakeConfig.from_env()
+
+        self.assertEqual(
+            result,
+            {
+                "is_configured": False,
+                "missing_variables": ["SNOWFLAKE_USER"],
+            },
+        )
+        self.assertNotIn("private-user", str(error.exception))
+        self.assertNotIn("private-password", str(error.exception))
+
     def test_external_browser_authentication_does_not_require_password(self):
         environment = {
             "SNOWFLAKE_ACCOUNT": "account",
@@ -554,12 +606,20 @@ class SnowflakeWriterTests(unittest.TestCase):
 
     @patch("pipeline.snowflake_writer.snowflake.connector.connect")
     def test_wraps_connection_errors_and_allows_close(self, connect_mock):
-        connect_mock.side_effect = RuntimeError("connection failed")
+        connect_mock.side_effect = RuntimeError(
+            "user=test-user password=test-password "
+            "https://test-account.snowflakecomputing.com SAML failure"
+        )
         writer = SnowflakeWriter(self.config)
 
-        with self.assertRaisesRegex(SnowflakeWriterError, "Snowflake insert failed"):
+        with self.assertRaises(SnowflakeWriterError) as error:
             writer.insert_reading(self.reading)
 
+        message = str(error.exception)
+        self.assertIn("SAML failure", message)
+        self.assertNotIn(self.config.account, message)
+        self.assertNotIn(self.config.user, message)
+        self.assertNotIn(self.config.password, message)
         writer.close()
 
     @patch("pipeline.snowflake_writer.snowflake.connector.connect")

@@ -172,6 +172,14 @@ settings are `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_PASSWORD`,
 `SNOWFLAKE_SCHEMA`, and `SNOWFLAKE_ROLE`. Password authentication requires the
 password; external-browser authentication does not.
 
+The Snowflake client accepts only `snowflake` and `externalbrowser` modes.
+The installed connector supports additional authenticator plugins, but this
+project does not configure them. A single accidental `SNOWFLAKE_USER=` prefix
+inside the username value is normalized in memory; the local `.env` file is
+never rewritten, and repeated prefixes are rejected. External-browser/SAML
+authentication requires an interactive browser flow and may not be usable by
+the unattended Compose relay.
+
 ### Configure Snowflake persistence
 
 Install the project dependencies, including the official Snowflake connector:
@@ -238,20 +246,30 @@ SNOWFLAKE_AUTHENTICATOR=externalbrowser
 ```
 
 When `SNOWFLAKE_AUTHENTICATOR=externalbrowser`, `SNOWFLAKE_PASSWORD` is not
-required. The Snowflake Python Connector opens the browser authentication flow.
-The Compose outbox relay is non-interactive; use password authentication for
-that service. External-browser authentication remains available for an
-interactive local Snowflake connection check or the legacy consumer. For
-password authentication, omit `SNOWFLAKE_AUTHENTICATOR` or set it to
-`snowflake`, and provide `SNOWFLAKE_PASSWORD`.
+required. The Snowflake Python Connector opens a browser authentication flow.
+The Compose outbox relay is unattended; use an authentication method explicitly
+approved and provisioned for that runtime. Do not change authentication mode
+or credentials merely to clear a connection error.
+
+The outbox relay keeps failed events pending and retries with capped exponential
+backoff (1 to 300 seconds). It does not discard an event after repeated
+failures. The authenticated `/api/v1/outbox` endpoint reports attempts, next
+eligible retry time, and a sanitized error summary.
 
 ### Provision the Snowflake schema
 
 In the Snowflake web interface, open a worksheet and select the `SYSADMIN`
-role. Copy the contents of `sql/snowflake_schema.sql` into the worksheet and
-run the statements. For existing tables, also apply the additive migration
-`sql/migrations/001_sensor_event_idempotency.sql`; `CREATE TABLE IF NOT EXISTS`
-does not update an existing table.
+role and select `ATMOSYNC_DB.RAW_DATA`. Copy the contents of
+`sql/snowflake_schema.sql` into the worksheet and run the statements. For an
+existing `SENSOR_READINGS` table, first verify its name and target schema, then
+run `sql/migrations/001_sensor_event_idempotency.sql`; it adds `EVENT_ID`,
+`PRODUCT`, and `SOURCE` with `ADD COLUMN IF NOT EXISTS`.
+
+Do not run the migration until `python -m pipeline.check_snowflake_connection`
+passes and the selected role can alter the target table. Verify the result
+with `DESC TABLE ATMOSYNC_DB.RAW_DATA.SENSOR_READINGS;`. After the migration,
+restart the Compose relay; pending outbox rows retry automatically. Never
+manually mark pending rows delivered to bypass an unavailable destination.
 
 Do not put account identifiers, usernames, passwords, or other credentials in
 the SQL file or worksheet script. Configure the application credentials only
@@ -330,6 +348,18 @@ Run the dashboard:
 ```powershell
 python -m streamlit run dashboard/app.py
 ```
+
+Compose can also build and serve the same dashboard on
+`http://localhost:8501`:
+
+```powershell
+docker compose up -d --build streamlit-dashboard
+docker compose ps streamlit-dashboard
+```
+
+The service mounts the local `data` directory read-only. It shows an empty
+state until `data/reports/sensor_quality_report.json` exists. This quality
+report is based on the simulator; it is not a live PostgreSQL/Kafka dashboard.
 
 ## Generate and view sensor data quality
 
@@ -489,7 +519,8 @@ PostgreSQL is the operational store for registrations, current readings,
 outbox state, and DLQ reconciliation. Snowflake remains the analytical store
 for historical sensor events and weather data.
 
-Rushi's remote Superset configuration and marts depend on additional risk,
+Superset is not included in this Compose stack. Rushi's remote Superset
+configuration and marts depend on additional risk,
 market-price, and financial tables that are not part of this branch's
 operational schema, so those services were not merged into this Compose stack.
 Shraddha's remote SQL examples query the historical
