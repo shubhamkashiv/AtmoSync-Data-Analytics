@@ -384,6 +384,32 @@ range, and `HIGH` means at least two are outside. Invalid readings are marked
 are operational indicators, not spoilage probabilities or validated
 food-safety advice.
 
+## Exploratory data analysis notebooks
+
+The notebooks analyze the checked-in weather and simulated sensor snapshots
+separately. They cover dataset structure, missing values and raw sentinels,
+duplicates, numeric summaries, IQR review flags, distributions, correlations,
+and visualizations. They do not modify source datasets or fetch external data.
+
+- [Weather EDA](./notebooks/weather_eda.ipynb): raw, cleaned, and flagged
+  weather CSVs; 2024 historical observations only.
+- [Sensor EDA](./notebooks/sensor_eda.ipynb): the 30-row
+  `simulated_iot_data.csv` snapshot; not live PostgreSQL/Snowflake telemetry.
+
+From the repository root, install the development and notebook-kernel
+dependencies:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+```
+
+In VS Code, open either notebook, select the project `.venv` Python 3 kernel,
+and choose **Run All**. The notebooks resolve dataset paths from either the
+repository root or `notebooks/` working directory. Matplotlib is declared in
+`requirements-dev.txt` for charts; no market, pricing, or financial data is
+fabricated. See each notebook's interpretation-boundary section before using
+its descriptive statistics.
+
 ## Generate and view sensor data quality
 
 Generate a report from readings produced by the existing simulated sensor
