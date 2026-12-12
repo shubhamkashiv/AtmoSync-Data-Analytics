@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r dashboard-requirements.txt
 
 COPY dashboard ./dashboard
 COPY pipeline ./pipeline
+COPY iot_simulator ./iot_simulator
 
 EXPOSE 8501
 CMD ["python", "-m", "streamlit", "run", "dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501"]

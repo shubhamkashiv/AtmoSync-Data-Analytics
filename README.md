@@ -335,31 +335,54 @@ The output directory is created if needed. If the report cannot be written,
 `QualityReportExportError` is raised with a message that does not include the
 file path or underlying filesystem details.
 
-## Streamlit dashboard
+## Streamlit live analytics dashboard
 
-Install the project dependencies from the repository root:
+The dashboard combines three data views:
 
-```powershell
-python -m pip install -r requirements.txt
-```
+- **Live Operations & Risk** reads container registrations, each container's
+  latest PostgreSQL reading, and outbox counts. It assesses readings against
+  that container's registered temperature, humidity, and vibration limits.
+- **Snowflake Analytics** reads event totals, distinct event IDs, the last
+  seven days of hourly trends, and up to 500 latest rows from
+  `ATMOSYNC_DB.RAW_DATA.SENSOR_READINGS`.
+- **Data Quality Report** displays the optional simulator-derived report.
 
-Run the dashboard:
+Database results are cached for 30 seconds; use **Refresh live data** to
+request an immediate refresh. Configure the
+project's ignored `.env` file using `.env.example`; use the already-provisioned
+`SNOWFLAKE_ROLE=SYSADMIN` for dashboard reads and unattended
+`SNOWFLAKE_AUTHENTICATOR=snowflake` authentication. Do not use
+`externalbrowser` for a headless dashboard. The dashboard executes SELECT
+queries only and does not change PostgreSQL or Snowflake data.
 
-```powershell
-python -m streamlit run dashboard/app.py
-```
-
-Compose can also build and serve the same dashboard on
-`http://localhost:8501`:
+Start the Compose dashboard at `http://localhost:8501`:
 
 ```powershell
 docker compose up -d --build streamlit-dashboard
 docker compose ps streamlit-dashboard
 ```
 
-The service mounts the local `data` directory read-only. It shows an empty
-state until `data/reports/sensor_quality_report.json` exists. This quality
-report is based on the simulator; it is not a live PostgreSQL/Kafka dashboard.
+For local Python runs, install the dashboard dependencies and run from the
+repository root so `.env` can be loaded:
+
+```powershell
+python -m pip install -r dashboard/requirements.txt
+python -m streamlit run dashboard/app.py
+```
+
+Each live data source reports its own connection status; a database outage
+does not hide the other dashboard tabs or the local report.
+
+## Risk assessment
+
+`pipeline.spoilage_predictor.assess_spoilage_risk` evaluates readings against
+registered container limits when supplied, or simulator-wide baselines for
+legacy callers. `NORMAL` means no monitored value is outside its configured
+range, `ELEVATED` means one of temperature/humidity/vibration is outside its
+range, and `HIGH` means at least two are outside. Invalid readings are marked
+`UNKNOWN` and include validation reasons. These transparent rule-based levels
+are operational indicators, not spoilage probabilities or validated
+food-safety advice.
 
 ## Generate and view sensor data quality
 
@@ -370,20 +393,9 @@ implementation:
 python -m pipeline.generate_quality_report
 ```
 
-The report is written to `data/reports/sensor_quality_report.json`. It contains
-the existing validation and duplicate-reading summary fields required by the
-dashboard.
-
-Launch the dashboard:
-
-```powershell
-python -m streamlit run dashboard/app.py
-```
-
-The **Sensor Data Quality** section reads
-`data/reports/sensor_quality_report.json`. If the file is absent, the dashboard
-shows an empty state without generating simulated readings. No live hardware
-sensor or Kafka/Snowflake connection is required for this report flow.
+The report is written to `data/reports/sensor_quality_report.json`. The
+dashboard's **Data Quality Report** tab reads it when present; if absent, it
+shows an empty state without generating simulated readings.
 
 Use `validate_snowflake_config()` from `pipeline.snowflake_writer` to check
 whether the required settings are configured without connecting to Snowflake.
@@ -512,20 +524,36 @@ python -m pytest -v
 
 ### Dashboards and data boundaries
 
-The existing Streamlit data-quality dashboard remains available with
-`python -m streamlit run dashboard/app.py`. It reads the local data-quality
-report and does not present historical datasets as current sensor readings.
-PostgreSQL is the operational store for registrations, current readings,
-outbox state, and DLQ reconciliation. Snowflake remains the analytical store
-for historical sensor events and weather data.
+The Streamlit dashboard reads operational values from PostgreSQL and
+historical sensor values from Snowflake. The exported data-quality report
+remains a separate simulator-based view. Historical weather datasets are not
+presented as live sensor readings.
 
-Superset is not included in this Compose stack. Rushi's remote Superset
-configuration and marts depend on additional risk,
-market-price, and financial tables that are not part of this branch's
-operational schema, so those services were not merged into this Compose stack.
-Shraddha's remote SQL examples query the historical
-`ATMOSYNC_DB.RAW_DATA.WEATHER_DATA` table and are not live sensor views; apply
-them only in a Snowflake environment where that historical table exists.
+Superset is **not configured or included in Compose**. It could query the
+existing Snowflake sensor table, but the project's cited Superset dashboards
+also require risk marts, market-price, and financial tables that are not
+provisioned or verified in this branch. Those dashboards should not be
+presented as complete until those sources and their definitions are available.
+The existing remote SQL examples reference
+`ATMOSYNC_DB.RAW_DATA.WEATHER_DATA`; use them only after confirming that table
+exists and represents the intended historical dataset.
+
+### Remaining project objectives
+
+- The team-plan notebooks, exploratory analysis/insights, and visualization
+  deliverables are not present in this repository; the weather cleaning and
+  validation scripts are present.
+- Micro-climate arbitrage profitability and financial exposure are not
+  calculated because no verified market-price feed, business rules, or
+  financial/risk marts are provisioned.
+- Risk assessment currently evaluates a single latest reading against
+  registered limits. It does not model exposure duration, predict spoilage,
+  or estimate loss; the heuristic is not validated food-safety advice.
+- Weather data cleaning is separate from the operational sensor flow; there
+  is no verified Snowflake weather-table ingestion or joined live
+  weather/sensor analysis in this branch.
+- Superset remains deferred until the missing marts, data definitions, and
+  deployment configuration are supplied.
 
 ### Limitations and manual verification
 

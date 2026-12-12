@@ -1,6 +1,7 @@
 """Tests for environmental baseline assessment."""
 
 import unittest
+from decimal import Decimal
 
 from iot_simulator.config import (
     NORMAL_HUMIDITY_RANGE,
@@ -24,6 +25,7 @@ class AssessSpoilageRiskTests(unittest.TestCase):
         result = assess_spoilage_risk(self.valid_reading)
 
         self.assertEqual(result["status"], "NORMAL")
+        self.assertEqual(result["risk_level"], "NORMAL")
         self.assertEqual(result["deviation_count"], 0)
         self.assertEqual(result["reasons"], [])
         self.assertEqual(result["container_id"], self.valid_reading["container_id"])
@@ -36,6 +38,7 @@ class AssessSpoilageRiskTests(unittest.TestCase):
         result = assess_spoilage_risk(reading)
 
         self.assertEqual(result["status"], "WARNING")
+        self.assertEqual(result["risk_level"], "ELEVATED")
         self.assertEqual(result["deviation_count"], 1)
         self.assertIn("temperature", result["reasons"][0])
 
@@ -46,6 +49,7 @@ class AssessSpoilageRiskTests(unittest.TestCase):
         result = assess_spoilage_risk(reading)
 
         self.assertEqual(result["status"], "WARNING")
+        self.assertEqual(result["risk_level"], "ELEVATED")
         self.assertEqual(result["deviation_count"], 1)
         self.assertIn("humidity", result["reasons"][0])
 
@@ -56,6 +60,7 @@ class AssessSpoilageRiskTests(unittest.TestCase):
         result = assess_spoilage_risk(reading)
 
         self.assertEqual(result["status"], "WARNING")
+        self.assertEqual(result["risk_level"], "ELEVATED")
         self.assertEqual(result["deviation_count"], 1)
         self.assertIn("vibration", result["reasons"][0])
 
@@ -70,13 +75,61 @@ class AssessSpoilageRiskTests(unittest.TestCase):
         result = assess_spoilage_risk(reading)
 
         self.assertEqual(result["status"], "WARNING")
+        self.assertEqual(result["risk_level"], "HIGH")
         self.assertEqual(result["deviation_count"], 3)
         self.assertEqual(len(result["reasons"]), 3)
+
+    def test_registered_container_limits_override_simulator_baselines(self):
+        reading = self.valid_reading.copy()
+        reading.update(temperature=1.5, humidity=88.0, vibration=0.8)
+        limits = {
+            "min_temp_c": 0.0,
+            "max_temp_c": 10.0,
+            "max_humidity_pct": 90.0,
+            "max_vibration_g": 1.0,
+        }
+
+        result = assess_spoilage_risk(reading, limits)
+
+        self.assertEqual(result["risk_level"], "NORMAL")
+        self.assertEqual(result["deviation_count"], 0)
+
+    def test_registered_decimal_limits_are_supported(self):
+        limits = {
+            "min_temp_c": Decimal("2.000"),
+            "max_temp_c": Decimal("8.000"),
+            "max_humidity_pct": Decimal("85.000"),
+            "max_vibration_g": Decimal("0.5000"),
+        }
+
+        result = assess_spoilage_risk(self.valid_reading, limits)
+
+        self.assertEqual(result["risk_level"], "NORMAL")
+
+    def test_registered_limits_detect_multiple_out_of_limit_values(self):
+        reading = self.valid_reading.copy()
+        reading.update(temperature=9.0, humidity=90.0, vibration=0.7)
+        limits = {
+            "min_temp_c": 2.0,
+            "max_temp_c": 8.0,
+            "max_humidity_pct": 85.0,
+            "max_vibration_g": 0.5,
+        }
+
+        result = assess_spoilage_risk(reading, limits)
+
+        self.assertEqual(result["risk_level"], "HIGH")
+        self.assertEqual(result["deviation_count"], 3)
+
+    def test_invalid_registered_limits_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            assess_spoilage_risk(self.valid_reading, {})
 
     def test_invalid_input_returns_validation_errors(self):
         result = assess_spoilage_risk({"container_id": "CONTAINER-001"})
 
         self.assertEqual(result["status"], "INVALID")
+        self.assertEqual(result["risk_level"], "UNKNOWN")
         self.assertEqual(result["container_id"], "CONTAINER-001")
         self.assertEqual(result["deviation_count"], 0)
         self.assertNotIn("timestamp", result)
