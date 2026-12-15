@@ -1,4 +1,8 @@
 pandas>=2.0,<3.0
+numpy
+matplotlib
+duckdb
+pyarrow
 kafka-python==3.0.13
 snowflake-connector-python>=3.15,<5.0
 streamlit>=1.46,<2.0
