@@ -1,0 +1,14 @@
+services:
+  superset-db:
+    env_file: !override
+      - .env.visualization
+
+  superset-init:
+    env_file: !override
+      - .env.visualization
+
+  superset:
+    env_file: !override
+      - .env.visualization
+    volumes:
+      - ./scripts/create_atmosync_dashboard.py:/app/atmosync/create_atmosync_dashboard.py:ro

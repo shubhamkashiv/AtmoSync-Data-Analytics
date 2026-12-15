@@ -1,0 +1,52 @@
+services:
+  # Keep the non-visualization services from requiring or receiving an
+  # environment file in this public Superset deployment.
+  backend-postgres:
+    env_file: !reset []
+
+  api:
+    env_file: !reset []
+
+  worker:
+    env_file: !reset []
+
+  superset-db:
+    env_file: !override
+      - .env.public
+
+  superset-init:
+    env_file: !override
+      - .env.public
+
+  superset:
+    env_file: !override
+      - .env.public
+
+  superset-worker:
+    env_file: !override
+      - .env.public
+
+  superset-worker-beat:
+    env_file: !override
+      - .env.public
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    environment:
+      SUPERSET_DOMAIN: ${SUPERSET_DOMAIN:?Set SUPERSET_DOMAIN in .env.public}
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp"
+    volumes:
+      - ./deployment/public/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      superset:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
