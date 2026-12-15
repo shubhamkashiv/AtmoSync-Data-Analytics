@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+"""Persist sensor.raw events and their outbox records before committing Kafka."""
+
+import hashlib
 import json
 import logging
 import os
@@ -352,3 +355,91 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+def main() -> int:
+    global STOP
+    STOP = False
+    signal.signal(signal.SIGINT, _stop_worker)
+    signal.signal(signal.SIGTERM, _stop_worker)
+
+    consumer = KafkaConsumer(
+        TOPIC,
+        bootstrap_servers=os.environ.get(
+            "KAFKA_BOOTSTRAP_SERVERS", "kafka:19092"
+        ),
+        group_id=CONSUMER_GROUP,
+        auto_offset_reset="earliest",
+        enable_auto_commit=False,
+        value_deserializer=None,
+        consumer_timeout_ms=1000,
+    )
+    logger.info("Consuming %s; offsets follow committed PostgreSQL transactions.", TOPIC)
+    try:
+        while not STOP:
+            batches = consumer.poll(timeout_ms=1000, max_records=1)
+            for messages in batches.values():
+                for message in messages:
+                    try:
+                        with connect_database() as connection:
+                            result = persist_sensor_message(
+                                connection,
+                                message.topic,
+                                message.partition,
+                                message.offset,
+                                message.value,
+                            )
+                    except Exception as error:
+                        logger.error(
+                            "PostgreSQL processing failed for %s/%s/%s (%s); "
+                            "Kafka offset was not committed.",
+                            message.topic,
+                            message.partition,
+                            message.offset,
+                            type(error).__name__,
+                        )
+                        consumer.seek(
+                            TopicPartition(message.topic, message.partition),
+                            message.offset,
+                        )
+                        time.sleep(1)
+                        break
+
+                    try:
+                        consumer.commit(
+                            {
+                                TopicPartition(message.topic, message.partition):
+                                    OffsetAndMetadata(message.offset + 1, "")
+                            }
+                        )
+                    except KafkaError as error:
+                        logger.error(
+                            "Kafka offset commit failed for %s/%s/%s (%s); "
+                            "the durable event will be retried.",
+                            message.topic,
+                            message.partition,
+                            message.offset,
+                            type(error).__name__,
+                        )
+                        consumer.seek(
+                            TopicPartition(message.topic, message.partition),
+                            message.offset,
+                        )
+                        time.sleep(1)
+                        break
+                    logger.info(
+                        "Processed %s/%s/%s as %s.",
+                        message.topic,
+                        message.partition,
+                        message.offset,
+                        result,
+                    )
+    except KafkaError as error:
+        logger.error("Kafka worker stopped after a broker error (%s).", type(error).__name__)
+        return 1
+    finally:
+        consumer.close()
+    return 0
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    raise SystemExit(main())

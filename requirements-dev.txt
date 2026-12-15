@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8,<9
+ipykernel>=6.29,<7
+matplotlib>=3.9,<4
+scikit-learn>=1.5,<2

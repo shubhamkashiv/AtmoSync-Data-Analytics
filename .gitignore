@@ -10,3 +10,10 @@ data/kaggle_staging/
 __pycache__/
 *.py[cod]
 .venv/
+**pycache**/
+*.py[cod]
+.env
+.superset.local.env
+.superset.data.env
+
+data/reports/
