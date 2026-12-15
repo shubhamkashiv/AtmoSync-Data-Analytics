@@ -24,6 +24,9 @@ MARTS = [
     "MART_FINANCIAL_ARBITRAGE_LATEST",
     "MART_FINANCIAL_ARBITRAGE_BRIDGE",
     "MART_LIVE_MONITORING",
+    # The team pipeline publishes this lower-case PostgreSQL view and grants
+    # the Superset reader access to it as its operational data contract.
+    "mart_live_monitoring",
 ]
 SNOWFLAKE_VIEWS = [
     "CITY_WEATHER_SUMMARY",
@@ -125,20 +128,31 @@ with app.app_context():
 
         # Check access before updating datasets or committing connection details.
         with database.get_sqla_engine(schema=schema, nullpool=True) as engine:
-            with engine.connect() as conn:
-                verified_objects = []
-                unavailable_optional = []
-                for table in [*tables, *optional_tables]:
-                    try:
+            verified_objects = []
+            unavailable_optional = []
+            for table in [*tables, *optional_tables]:
+                try:
+                    # Use a short-lived connection per probe. In PostgreSQL a
+                    # missing relation aborts its transaction; closing this
+                    # connection resets it before the next optional name.
+                    with engine.connect() as conn:
                         conn.execute(text(f'SELECT 1 FROM "{schema}"."{table}" LIMIT 1'))
-                    except Exception:
-                        if table in optional_tables:
-                            unavailable_optional.append(table)
-                            continue
-                        raise
-                    verified_objects.append(table)
+                except Exception:
+                    if table in optional_tables:
+                        unavailable_optional.append(table)
+                        continue
+                    raise
+                verified_objects.append(table)
 
-        refresh_existing = name == "AtmoSync IoT Marts"
+        if not verified_objects:
+            raise RuntimeError(
+                f"No readable datasets were found for {name}."
+            )
+
+        refresh_existing = name in {
+            "AtmoSync IoT Marts",
+            "AtmoSync PostgreSQL (read-only)",
+        }
         for table in verified_objects:
             dataset = (
                 db.session.query(SqlaTable)
@@ -180,9 +194,26 @@ with app.app_context():
     sources = []
 
     if backend_uri:
+        backend_database_name = "AtmoSync IoT Marts"
+        for candidate_name in (
+            "AtmoSync IoT Marts",
+            "AtmoSync PostgreSQL (read-only)",
+        ):
+            if (
+                db.session.query(Database)
+                .filter_by(database_name=candidate_name)
+                .one_or_none()
+                is not None
+            ):
+                backend_database_name = candidate_name
+                break
         sources.append(
             register_database(
-                "AtmoSync IoT Marts", backend_uri, "public", MARTS
+                backend_database_name,
+                backend_uri,
+                "public",
+                [],
+                optional_tables=MARTS,
             )
         )
 

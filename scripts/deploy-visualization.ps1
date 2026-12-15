@@ -159,7 +159,7 @@ if (-not $SkipRegistration) {
     $payloadJson |
         docker compose --project-directory $repoRoot -p $composeProject -f $composeFile -f $composeOverride --env-file $envFile exec -T superset python /app/atmosync/superset_register.py
     if ($LASTEXITCODE -ne 0) {
-        throw "Superset Snowflake registration failed. Check the Snowflake account identifier, credentials, and view grants."
+        throw "Superset data-source registration failed. Check the configured Snowflake and PostgreSQL connections and reader grants."
     }
 }
 

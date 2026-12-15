@@ -290,6 +290,28 @@ sensor and finance marts also have sparse/stale data.
 - `python -m unittest discover -s tests` passed all 9 tests; Python compilation
   and `git diff --check` passed after the final rebuild.
 
+## Task 14 — Align Superset with the shared pipeline branch
+
+**Status:** Implemented; shared-branch runtime check pending pipeline integration
+
+- Added PostgreSQL registration discovery for the shared pipeline's lowercase
+  `mart_live_monitoring` view and support for its existing read-only Superset
+  connection name.
+- Added a Superset virtual dataset that derives latest-reading age and
+  visualization panels based only on fields available in that view.
+- Kept active-transit, health, spoilage, financial, sensor-history, and Kafka
+  processing claims out of the fallback panels because this view does not
+  expose the supporting fields or records.
+- Updated the dashboard data map and README with this source contract.
+
+**Verification:** Python compilation, all 9 existing unit tests, the PowerShell
+parser, and `git diff --check` passed. The local deployment completed
+read-only access checks for all seven existing PostgreSQL marts and all five
+Snowflake views, then rebuilt the one five-tab dashboard with 22 charts. The
+current local PostgreSQL database does not contain the team's lowercase
+`mart_live_monitoring` view, so its new fallback charts are ready for the team
+schema but could not be exercised against that branch's running pipeline here.
+
 ## Git handoff
 
 No commit or push will be made without the user's approval.

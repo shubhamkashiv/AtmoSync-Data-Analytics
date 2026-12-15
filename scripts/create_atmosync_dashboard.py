@@ -59,6 +59,12 @@ with app.app_context():
         .filter_by(database_name="AtmoSync IoT Marts")
         .one_or_none()
     )
+    if iot_db is None:
+        iot_db = (
+            db.session.query(Database)
+            .filter_by(database_name="AtmoSync PostgreSQL (read-only)")
+            .one_or_none()
+        )
     iot_datasets: dict[str, SqlaTable] = {}
     if iot_db is not None:
         iot_datasets = {
@@ -96,6 +102,49 @@ with app.app_context():
             dataset.fetch_metadata()
         db.session.flush()
         return dataset
+
+    # The shared pipeline branch exposes only this latest-reading view to its
+    # read-only Superset role. Keep it separate from the richer MART_* contract:
+    # it has no thresholds, risk score, shipment state, finance, or history.
+    team_live_source = iot_datasets.get("mart_live_monitoring")
+    team_live_columns = (
+        {column.column_name.lower() for column in team_live_source.columns}
+        if team_live_source is not None
+        else set()
+    )
+    team_live_dataset = None
+    if {
+        "container_id",
+        "last_reading_at",
+        "operational_status",
+        "temperature_c",
+        "humidity_pct",
+        "vibration_g",
+    }.issubset(team_live_columns):
+        team_live_sql = """
+SELECT
+    container_id,
+    product,
+    origin,
+    destination,
+    latest_event_id,
+    last_reading_at,
+    temperature_c,
+    humidity_pct,
+    vibration_g,
+    operational_status,
+    CASE
+        WHEN last_reading_at IS NULL THEN NULL
+        ELSE GREATEST(
+            EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_reading_at)), 0
+        )::DOUBLE PRECISION
+    END AS sensor_age_seconds
+FROM public.mart_live_monitoring
+""".strip()
+        team_live_dataset = upsert_virtual_dataset(
+            iot_db, "public", "DASHBOARD_TEAM_LIVE_MONITORING", team_live_sql
+        )
+        datasets["DASHBOARD_TEAM_LIVE_MONITORING"] = team_live_dataset
 
     risk_sql = """
 SELECT
@@ -295,31 +344,31 @@ FROM public."MART_LIVE_MONITORING"
             "key": "executive",
             "title": "01 · Executive Overview",
             "intro": "Fleet health and financial opportunity, with each currency shown on its own scale.",
-            "missing": "Connect the AtmoSync IoT marts to show active fleet metrics.",
+            "missing": "Connect AtmoSync operational marts to show fleet metrics.",
         },
         {
             "key": "climate",
             "title": "02 · Micro-Climate Monitoring",
             "intro": "Container sensor history is separated from historical ambient city weather.",
-            "missing": "Container sensor trends require the AtmoSync IoT marts; historical city context appears after the Kaggle tables are loaded.",
+            "missing": "Container sensor readings require an operational source; historical city context appears after the Kaggle tables are loaded.",
         },
         {
             "key": "health",
             "title": "03 · Container Health & Spoilage Risk",
             "intro": "Risk is based on configured sensor thresholds. This project does not contain a validated shelf-life model.",
-            "missing": "Container-level health and risk require the AtmoSync IoT marts.",
+            "missing": "Container-level health and risk require threshold and risk fields from an operational source.",
         },
         {
             "key": "arbitrage",
             "title": "04 · Arbitrage & Market Opportunities",
             "intro": "Container opportunity estimates use matched quotes and logistics costs. Kaggle retail prices remain a separate historical benchmark.",
-            "missing": "Container opportunities require the AtmoSync IoT marts; the historical avocado benchmark appears after the Kaggle table is loaded.",
+            "missing": "Container opportunities require matched finance data; the historical avocado benchmark appears after the Kaggle table is loaded.",
         },
         {
             "key": "operations",
             "title": "05 · Operational Monitoring & Alerts",
             "intro": "Sensor freshness and persisted readings show data recency; Kafka lag is not persisted as a queryable history.",
-            "missing": "Operational panels require the AtmoSync IoT marts.",
+            "missing": "Operational panels require readable latest sensor data.",
         },
     ]
     specs: list[dict] = []
@@ -657,6 +706,36 @@ FROM public."MART_LIVE_MONITORING"
             width=9,
             description="Categories come from the supplied summary and may overlap.",
         )
+    if team_live_dataset is not None and iot_kpis is None:
+        add_big_number(
+            "executive",
+            "Registered containers",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            "container_id",
+            "COUNT_DISTINCT",
+            "Registered containers",
+            description="Distinct containers in the team pipeline's latest-reading view; this source does not identify active transit status.",
+        )
+        add_big_number(
+            "executive",
+            "Containers with telemetry",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            "container_id",
+            "COUNT_DISTINCT",
+            "Containers with telemetry",
+            filters=equality_filter("operational_status", "sensor_data_available"),
+            description="Containers whose latest-reading view contains a sensor event. This is telemetry coverage, not a health assessment.",
+        )
+        add_big_number(
+            "executive",
+            "Containers without readings",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            "container_id",
+            "COUNT_DISTINCT",
+            "Containers without readings",
+            filters=equality_filter("operational_status", "no_data"),
+            description="Registered containers with no sensor event in the latest-reading view.",
+        )
 
     # 02 — distinct sensor telemetry and historical ambient city context.
     if "MART_CONTAINER_HEALTH" in iot_datasets:
@@ -674,6 +753,22 @@ FROM public."MART_LIVE_MONITORING"
                 width=4,
                 description=f"Daily average {label.lower()} in {unit}, based on persisted container readings. One bar represents each observed date; the current sample contains a single event date.",
                 viz_type="echarts_timeseries_bar",
+            )
+    elif team_live_dataset is not None:
+        for field, label, unit in [
+            ("temperature_c", "Latest temperature", "°C"),
+            ("humidity_pct", "Latest humidity", "%"),
+            ("vibration_g", "Latest vibration", "g"),
+        ]:
+            add_bar(
+                "climate",
+                f"{label} by container",
+                "DASHBOARD_TEAM_LIVE_MONITORING",
+                "container_id",
+                [metric("DASHBOARD_TEAM_LIVE_MONITORING", field, "AVG", f"{label} ({unit})")],
+                width=4,
+                description=f"Latest available {label.lower()} per container from the shared pipeline view. This view retains one reading per container, so it cannot show a historical trend.",
+                row_limit=40,
             )
     if kaggle_weather is not None:
         add_bar(
@@ -783,6 +878,38 @@ FROM public."MART_LIVE_MONITORING"
             width=12,
             description="Pre-aggregated source risk codes. This source has no container-level detail or time-to-spoilage estimate.",
             row_limit=10,
+        )
+    if team_live_dataset is not None and "MART_LIVE_MONITORING" not in iot_datasets:
+        add_pie(
+            "health",
+            "Latest telemetry availability",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            "operational_status",
+            metric(
+                "DASHBOARD_TEAM_LIVE_MONITORING",
+                "container_id",
+                "COUNT_DISTINCT",
+                "Containers",
+            ),
+            description="Counts containers with or without a latest sensor reading. The source does not expose thresholds or spoilage-risk fields.",
+        )
+        add_table(
+            "health",
+            "Latest container telemetry",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            [
+                "container_id",
+                "product",
+                "destination",
+                "temperature_c",
+                "humidity_pct",
+                "vibration_g",
+                "operational_status",
+                "last_reading_at",
+            ],
+            width=12,
+            description="Latest sensor values exposed by the shared pipeline view. Health thresholds, risk scores, and remaining shelf life are not present in this source.",
+            row_limit=25,
         )
 
     # 04 — matched price opportunities and a separately labeled Kaggle retail benchmark.
@@ -923,6 +1050,44 @@ FROM public."MART_LIVE_MONITORING"
                 description="Count of persisted sensor events by observed date. The current sample contains one event date; this is not a Kafka consumer-lag measurement.",
                 viz_type="echarts_timeseries_bar",
             )
+    elif team_live_dataset is not None:
+        add_bar(
+            "operations",
+            "Latest sensor age by container",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            "container_id",
+            [
+                metric(
+                    "DASHBOARD_TEAM_LIVE_MONITORING",
+                    "sensor_age_seconds",
+                    "MAX",
+                    "Age of latest reading (seconds)",
+                )
+            ],
+            width=6,
+            description="Elapsed time since the latest stored reading, calculated at query time. The source contains no Kafka lag or ingestion-history fields.",
+            row_limit=40,
+        )
+        add_table(
+            "operations",
+            "Latest sensor updates",
+            "DASHBOARD_TEAM_LIVE_MONITORING",
+            [
+                "container_id",
+                "product",
+                "origin",
+                "destination",
+                "temperature_c",
+                "humidity_pct",
+                "vibration_g",
+                "operational_status",
+                "last_reading_at",
+                "sensor_age_seconds",
+            ],
+            width=12,
+            description="One latest-reading record per registered container. This view does not contain event delivery state, dead-letter counts, or processing lag.",
+            row_limit=25,
+        )
 
     # Use one stable dashboard record and preserve the existing local URL.
     dashboard_title = "AtmoSync | Climate & Supply Chain Command Center"
@@ -1001,6 +1166,17 @@ FROM public."MART_LIVE_MONITORING"
             intro += " No alternate-route recommendation or distance model is available."
         if section_key == "operations":
             intro += " Kafka lag and pipeline status are not stored as historical dashboard data."
+        if team_live_dataset is not None:
+            if section_key == "executive":
+                intro += " The shared pipeline view supports registered-container and telemetry-coverage counts, but it does not identify active transit, health, or financial opportunity."
+            if section_key == "climate":
+                intro += " The shared pipeline view keeps only the latest reading per container; its container charts are comparisons, not historical trends."
+            if section_key == "health":
+                intro += " The shared view reports whether sensor data exists; it does not expose container thresholds, risk scores, or a spoilage ETA."
+            if section_key == "arbitrage":
+                intro += " The shared view does not expose market quotes, route costs, or calculated container opportunities."
+            if section_key == "operations":
+                intro += " Reading age is calculated at query time from the latest timestamp; event delivery and dead-letter records are not exposed in this view."
         if section_key == "climate" and kaggle_weather is None:
             intro += " The Kaggle daily city history is not yet loaded; the current city chart uses the supplied aggregate summary."
         if section_key == "arbitrage":

@@ -13,6 +13,24 @@ summaries and will provide Kaggle context after the new tables are loaded.
 | Arbitrage & Market Opportunities | Currency-specific quote comparison and net-opportunity waterfall when finance rows exist; matched opportunity table; historical Kaggle weekly price and regional benchmark; otherwise Snowflake shipment-completeness and source-risk context charts | `MART_FINANCIAL_ARBITRAGE_LATEST`, `MART_FINANCIAL_ARBITRAGE_BRIDGE`, `DASHBOARD_SHIPMENT_QUALITY`, `DASHBOARD_SHIPMENT_RISK`, optional `KAGGLE_AVOCADO_PRICES` | Current marts contain no financial opportunities, so source context charts are shown and labeled separately. Kaggle price is USD per avocado; shipment finance uses per-kg values. No alternate-route recommendation or distance model exists. |
 | Operational Monitoring & Alerts | Persisted readings by time, latest-reading table, sensor freshness by container, open-alert counts | `MART_CONTAINER_HEALTH` and `MART_LIVE_MONITORING` | Kafka lag and historical processing status are not persisted as queryable data. Current readings are stale. |
 
+## Shared pipeline branch compatibility
+
+The final team branch registers its PostgreSQL connection as
+`AtmoSync PostgreSQL (read-only)` and exposes `public.mart_live_monitoring`.
+The visualization registration also recognizes that connection name and the
+lowercase view. It creates a Superset virtual dataset for the view and derives
+reading age from `last_reading_at` at query time.
+
+That source contains one latest reading per container, with product, route,
+temperature, humidity, vibration, timestamp, and `operational_status`. The
+dashboard uses it for registered-container counts, telemetry coverage, latest
+sensor comparisons, and latest-reading detail. Because it does not expose
+history, thresholds, risk scores, active transit status, financial quotes,
+route costs, event outbox, or dead-letter records, the corresponding trend,
+health, arbitrage, and pipeline metrics remain unavailable under that contract.
+The dashboard keeps those unavailable signals distinct from Snowflake's
+aggregate shipment and weather summaries.
+
 ## Snowflake context tables
 
 The preparation script builds these provenance-carrying tables in
